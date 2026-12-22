@@ -1,10 +1,17 @@
-# skill-trigger — Agent Skill 质量检查与触发评测
+# skill-trigger — 检查 SKILL.md 规范、估算 Token 预算与排查触发冲突
+
+[![CI](https://img.shields.io/github/actions/workflow/status/fonecc/skill-trigger/ci.yml?branch=main&label=CI)](https://github.com/fonecc/skill-trigger/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@fonecc/skill-trigger)](https://www.npmjs.com/package/@fonecc/skill-trigger)
+[![node](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/fonecc/skill-trigger/blob/main/LICENSE)
 
 [English](https://github.com/fonecc/skill-trigger/blob/main/README.md) · [使用手册](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.zh-CN.md) · [评测记录](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/README.md) · [v0.3.0 发布说明](https://github.com/fonecc/skill-trigger/blob/main/docs/v0.3.0.md)
 
-检查 `SKILL.md` 文件，估算上下文开销，找出容易互相抢占请求的描述。用自己的真实请求做测试，可以看到本地模拟器选中了哪个 Skill，以及用例为什么失败。
+检查 `SKILL.md` 文件，估算上下文开销，找出容易互相抢占请求的描述。适用于 Claude Code、Cursor、Codex 与 Antigravity 的 `SKILL.md` 目录。用自己的真实请求做测试，可以看到本地模拟器选中了哪个 Skill，以及用例为什么失败。
 
 **Node.js 20+ · 零运行时依赖 · 安装后默认离线运行**
+
+![npx @fonecc/skill-trigger ./skills --explain 终端输出截图](./assets/skill-trigger-explain.png)
 
 ## 检查目录
 
@@ -45,6 +52,10 @@ npx @fonecc/skill-trigger ./skills --format json > report.json
 ## 用于持续集成
 
 `npx @fonecc/skill-trigger ./skills --strict` 还会在出现非建议性警告、未发现 Skill 或准确率低于默认的 85% 时失败。没有用例时跳过准确率检查。要发现被总分掩盖的退步，可以[用相同输入逐题对比版本](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.zh-CN.md#跨版本对比本地路由)。
+
+## Claude Code 插件 Hook
+
+在仓库目录运行 `claude --plugin-dir "$PWD"` 挂载本地 Hook，Claude Code 每次 `Edit` 或 `Write` 修改 `SKILL.md` 后会自动执行单文件检查。文件正常时保持静默，全程本地运行，不阻塞编辑也不调用大模型。详情见[命令与插件手册](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.zh-CN.md)。
 
 <details>
 <summary>复现示例报告 · 3 个 Skill，12 条示例请求</summary>
