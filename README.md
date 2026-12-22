@@ -1,10 +1,17 @@
-# skill-trigger — Check and test Agent Skills
+# skill-trigger — Lint SKILL.md, audit token budgets & catch trigger collisions
+
+[![CI](https://img.shields.io/github/actions/workflow/status/fonecc/skill-trigger/ci.yml?branch=main&label=CI)](https://github.com/fonecc/skill-trigger/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@fonecc/skill-trigger)](https://www.npmjs.com/package/@fonecc/skill-trigger)
+[![node](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/fonecc/skill-trigger/blob/main/LICENSE)
 
 [中文](https://github.com/fonecc/skill-trigger/blob/main/README.zh-CN.md) · [Reference](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.md) · [Benchmarks](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/README.md) · [v0.3.0 Release notes](https://github.com/fonecc/skill-trigger/blob/main/docs/v0.3.0.md)
 
-Check `SKILL.md` files, estimate context costs and find descriptions that compete for the same requests. Bring your own prompts to see which skill the local simulator selects and why a case failed.
+Check `SKILL.md` files, estimate context costs and find descriptions that compete for the same requests. Works with `SKILL.md` catalogs for Claude Code, Cursor, Codex, and Antigravity. Bring your own prompts to see which skill the local simulator selects and why a case failed.
 
 **Node.js 20+ · Zero runtime dependencies · Offline by default after installation**
+
+![Terminal output from npx @fonecc/skill-trigger ./skills --explain showing a WRONG_SKILL collision](./assets/skill-trigger-explain.png)
 
 ## Check a directory
 
@@ -45,6 +52,10 @@ npx @fonecc/skill-trigger ./skills --format json > report.json
 ## Use in CI
 
 `npx @fonecc/skill-trigger ./skills --strict` also fails on non-advisory warnings, an empty catalog or accuracy below 85% by default. With no cases, the accuracy check is skipped. Compare [versions on identical inputs](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.md#compare-local-versions) to catch regressions hidden by a higher overall score.
+
+## Claude Code hook
+
+Load this repo with `claude --plugin-dir "$PWD"` to lint `SKILL.md` automatically after Claude Code `Edit` or `Write` calls. Clean edits stay quiet, and the hook runs locally without blocking edits or calling a model. See [CLI and plugin guide](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.md) for details.
 
 <details>
 <summary>Reproduce the sample report · 3 skills, 12 example prompts</summary>
