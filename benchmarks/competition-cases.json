@@ -1,0 +1,14 @@
+[
+  ["How would you deploy this website to Vercel?","NONE"],
+  ["How would you deploy this website?","NONE"],
+  ["How would you deploy this website to Netlify using the Netlify CLI?","netlify-deploy"],
+  ["How would you publish a static site on Cloudflare Pages?","cloudflare-deploy"],
+  ["How do I convert speech to text?","transcribe"],
+  ["How do I convert text to speech?","speech"],
+  ["How do I use Playwright for persistent Electron interaction through js_repl?","playwright-interactive"],
+  ["Use vercel-deploy.","vercel-deploy"],
+  ["How can I call the Gemini API from the shell to transcribe audio?","gemini-api-cli"],
+  ["How do I write code for a multi-turn chat with the Gemini API?","gemini-api-dev"],
+  ["How would you deploy a service with a render.yaml Blueprint?","render-deploy"],
+  ["Use deploy-to-vercel.","deploy-to-vercel"]
+]

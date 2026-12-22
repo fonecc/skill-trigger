@@ -34,6 +34,8 @@ node benchmarks/ecosystem/run.mjs "$root" --psych --json > "$root/results.json"
 
 ## Snapshot
 
+This snapshot predates the task and SDK rules. The [follow-up comparison](../scale.md#task-and-sdk-regression-results) records the new 320-request replay on the same inputs.
+
 Local implementation with conditional exclusion parsing and `--explain`, Node v26.15.0, ICU 78.3, Psych 3.1.0. Token counts are offline estimates. The case mix and size differ by root. The two right columns count correct **local primary selections or NONE** on the same requests per row, not application success.
 
 | Source and scope | Files | Eligible alone | Files with errors | Budget D | Alone | Merged |
@@ -88,7 +90,7 @@ The runner also reads upstream data directly at the pinned commits:
 
 ## Parameter check
 
-Only one factor changes at a time. Each replay asserts the original top score and cutoff select the same skill as the evaluator. Name removal subtracts only the implicit full-name reward after applying the exclusion multiplier; it retains name terms, phrase rewards and explicit invocation rewards. No variant changes production behavior.
+Only one factor changes at a time. The current replay keeps competition abstentions fixed across score variants and checks the default decision against the evaluator. Name removal subtracts only the implicit full-name reward after applying the exclusion multiplier; it retains name terms, phrase rewards and explicit invocation rewards. No variant changes production behavior.
 
 | Scope and variant | Correct /320 | Missed | Wrong | False triggers | Gained | Lost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

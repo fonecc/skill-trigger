@@ -1,0 +1,10 @@
+[
+  ["The board reviews a PDF packet each quarter. Last year the operating team compared budgets and staffing. Fresh data is already available. You have been tasked with creating a short PowerPoint presentation for this meeting. Use the PDF for reference.", "pptx"],
+  ["The project archive contains meeting notes and a PDF with approved rates. The finance team needs a reusable model for September. Based on the approved rates, build a new Excel worksheet. Keep all formulas visible.", "xlsx"],
+  ["The support team needs to communicate three policy changes. The revised schedule is in the attached XLSX file. Create a 2–3-page Microsoft Word document explaining the changes to new hires. Include a short checklist.", "docx"],
+  ["Last quarter the review used a PowerPoint deck with a revised timeline. This quarter the audience will read a printed copy. Then, produce a PDF-format report. Use the PPTX only for reference.", "pdf"],
+  ["上次评审只用了 PDF 里的年度汇总。本月要向各部门核对预算、实际支出和差额。请生成一份 Excel 工作簿。每个部门一个工作表，保留合计公式。", "xlsx"],
+  ["The draft brief is in a PDF. The example reads “Next step. Build an Excel worksheet.” Extract the dates from the PDF. Do not create a workbook.", "pdf"],
+  ["The source is a set of pricing notes. Include this quarter and the prior quarter for comparison. Build a new Excel worksheet. Draft a separate summary in Word.", "NONE"],
+  ["The figures appear in the quarterly PDF. Create a short PowerPoint presentation for the team. Ensure the slides are converted to PDF as the final deliverable.", "pdf"]
+]

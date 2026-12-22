@@ -117,7 +117,9 @@ const groups = {
 // A different winner may be outside the top two retained by the failure reporter.
 function variants({ route, threshold }, prompt) {
   const { score, selectedSkill, candidates } = route(prompt);
-  const at = scale => score > 0 && score >= threshold * scale ? candidates[0].name : 'NONE';
+  // A score-only change cannot settle the router's competition veto.
+  const ambiguous = candidates[0]?.ambiguity;
+  const at = scale => !ambiguous && score > 0 && score >= threshold * scale ? candidates[0].name : 'NONE';
   assert.equal(at(1), selectedSkill);
   function removeBonus(onlyNameTerms) {
     let best = 'NONE', high = 0;
@@ -129,7 +131,7 @@ function variants({ route, threshold }, prompt) {
         best = c.name;
       }
     }
-    return high > 0 && high >= threshold ? best : 'NONE';
+    return !ambiguous && high > 0 && high >= threshold ? best : 'NONE';
   }
   return { selectedSkill, lower: at(5 / 6), higher: at(7 / 6),
     noImplicitName: removeBonus(false), noNameOnly: removeBonus(true) };

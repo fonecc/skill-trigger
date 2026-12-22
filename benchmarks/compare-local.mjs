@@ -60,7 +60,8 @@ function compare(label, catalog, data) {
           best = c.name;
         }
       }
-      const picked = high > 0 && high >= threshold * scale ? best : 'NONE';
+      // This score-only experiment keeps the router's competition veto fixed.
+      const picked = !candidates[0]?.ambiguity && high > 0 && high >= threshold * scale ? best : 'NONE';
       if (name === 'default') assert.equal(picked, selectedSkill, 'Score replay must agree with the router');
       if (picked !== selectedSkill) changed++;
       if (picked === expectedSkill) {

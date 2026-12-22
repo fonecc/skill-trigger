@@ -36,7 +36,7 @@ function singleTarget({ expectedSkills, expectedSkill, skill, shouldActivate }, 
   return target;
 }
 
-export function normalizeCases(data, names) {
+export function normalizeCases(data, names, discovered = names.size) {
   const ids = new Set();
   return caseList(data).map((sample, index) => {
     const path = `cases[${index}]`;
@@ -46,7 +46,17 @@ export function normalizeCases(data, names) {
     ids.add(id);
 
     let { prompt, expectedSkill } = sample;
-    if (sample.expectedSkills !== undefined) {
+    if (sample.should_trigger !== undefined) {
+      if (discovered !== 1) throw new Error(`${path}.should_trigger requires a single SKILL.md. Scan its directory or use prompt and expectedSkill.`);
+      if (typeof sample.should_trigger !== 'boolean') throw new Error(`${path}.should_trigger must be a boolean.`);
+      if (typeof sample.query !== 'string' || !sample.query.trim()) throw new Error(`${path}.query must be a non-empty string.`);
+      if (['prompt', 'expectedSkill', 'expectedSkills', 'shouldActivate', 'shouldTrigger'].some(key => key in sample)) {
+        throw new Error(`${path}.should_trigger cannot be mixed with other case formats.`);
+      }
+      if (sample.skill !== undefined && !names.has(sample.skill)) throw new Error(`${path}.skill must name the scanned skill.`);
+      prompt = sample.query;
+      expectedSkill = sample.should_trigger ? [...names][0] : null;
+    } else if (sample.expectedSkills !== undefined) {
       expectedSkill = singleTarget(sample, names, path);
     } else if (prompt === undefined && expectedSkill === undefined && typeof sample.shouldTrigger === 'boolean') {
       if (!names.has(sample.skill)) throw new Error(`${path}.skill must name a known skill.`);

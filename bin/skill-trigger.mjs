@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { compareReports } from '../src/comparison.mjs';
 import { check } from '../src/check.mjs';
 import { discoverSkills } from '../src/discover.mjs';
 import { readCases } from '../src/evals.mjs';
@@ -22,6 +23,7 @@ Options:
   --force                           Overwrite an existing case file with init
   --mode local|llm                  Use offline BM25 (default) or an LLM router
   --threshold <score>               Minimum local score (default: auto)
+  --baseline <path>                 Compare with a local JSON report. --strict rejects regressions
   --explain                         Show why failed local cases matched or missed
   --provider <name>                 openai, anthropic, gemini or cli (default: detect from keys)
   --model <name>                    Override the API provider's model
@@ -39,7 +41,8 @@ Options:
 Relative paths resolve from [dir] (default: current directory). When scanning a direct
 subdirectory, --update-readme also looks in the current directory for a missing filename.
 Example: {"cases":[{"id":"case-1","prompt":"Review this code","expectedSkill":"review","type":"positive"}]}
-Use null or "NONE" for negative cases. LLM mode detects OPENAI_API_KEY,
+Use null or "NONE" for negative cases. For a single SKILL.md, --eval also accepts
+[{"query":"Review this code","should_trigger":true}]. LLM mode detects OPENAI_API_KEY,
 ANTHROPIC_API_KEY or GEMINI_API_KEY. Only names, descriptions and prompts are sent.`;
 
 async function main() {
@@ -50,6 +53,7 @@ async function main() {
       force: { type: 'boolean' },
       mode: { type: 'string', default: 'local' },
       threshold: { type: 'string' },
+      baseline: { type: 'string' },
       explain: { type: 'boolean' },
       provider: { type: 'string' },
       model: { type: 'string' },
@@ -76,7 +80,10 @@ async function main() {
   if (values.explain && command !== 'check') throw new Error('--explain requires check.');
   if (!['local', 'llm'].includes(values.mode)) throw new Error('--mode must be local or llm.');
   if (!['terminal', 'markdown', 'json'].includes(values.format)) throw new Error('--format must be terminal, markdown or json.');
-  if (values.eval === '' || values['update-readme'] === '') throw new Error('File paths cannot be empty.');
+  if (values.baseline !== undefined && (command !== 'check' || values.mode !== 'local')) {
+    throw new Error('--baseline requires check with --mode local.');
+  }
+  if (values.baseline === '' || values.eval === '' || values['update-readme'] === '') throw new Error('File paths cannot be empty.');
   if (values.provider !== undefined && !['openai', 'anthropic', 'gemini', 'cli'].includes(values.provider)) {
     throw new Error('--provider must be openai, anthropic, gemini or cli.');
   }
@@ -114,6 +121,11 @@ async function main() {
   }
 
   const report = await check(skills, readCases(file, values.eval === undefined), values);
+  if (values.baseline) {
+    const baseline = JSON.parse(readFileSync(resolve(root, values.baseline), 'utf8').replace(/^\uFEFF/u, ''));
+    report.comparison = compareReports(baseline, report);
+    if (report.strict && (report.comparison.regressed || report.comparison.missToWrong)) report.ok = false;
+  }
   report.durationMs = Math.round(performance.now() - start);
   const readme = values['update-readme'];
   if (values.badge || readme) report.badge = badgeFor(report);

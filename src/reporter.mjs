@@ -70,6 +70,21 @@ function diagnostics(report, root) {
   for (const { skills: [a, b], similarity } of report.overlaps) {
     issues.push(`Description overlap warning: ${a} and ${b} (${percent(similarity)} Jaccard). Give each skill a distinct trigger and exclude the other's task.`);
   }
+  if (report.evaluation?.positiveAudit && report.evaluation.positive.total) {
+    const { duplicateRows, conflictingPrompts, commands, remaining, passed } = report.evaluation.positiveAudit;
+    const rest = remaining ? `${passed}/${remaining} remaining passed.` : 'No remaining cases.';
+    issues.push(`Positive cases: ${duplicateRows} repeated rows, ${conflictingPrompts} conflicting prompts, ${commands} commands. ${rest}`);
+  }
+  if (report.comparison) {
+    const { unchanged, fixed, regressed, wrongToMiss, missToWrong, wrongToWrong, changes } = report.comparison;
+    issues.push(`Baseline: ${unchanged} unchanged, ${fixed} fixed, ${regressed} regressed, ${wrongToMiss} wrong to miss, ${missToWrong} miss to wrong, ${wrongToWrong} wrong to wrong.`);
+    if (report.strict && (regressed || missToWrong)) {
+      issues.push('--strict failed the baseline check. A passing case failed or a miss became a wrong selection.');
+    }
+    for (const { id, before, after, expectedSkill, kind } of changes) {
+      issues.push(`${id} [${kind}] ${before} -> ${after} (expected ${expectedSkill})`);
+    }
+  }
   if (report.strict && report.evaluation && report.evaluation.accuracy < report.minAccuracy / 100) {
     issues.push(`Accuracy is below the required ${report.minAccuracy}%. Review the failed cases below.`);
   }
@@ -80,6 +95,8 @@ function suggestion({ expectedSkill, actualSkill, reason, blockedBy }) {
   if (blockedBy) return `${expectedSkill} is not in the routing catalog. Resolve ${blockedBy} first.`;
   if (expectedSkill === 'NONE') return `Add a "Not for ..." clause to ${actualSkill} for this request.`;
   if (actualSkill === 'NONE') {
+    if (reason.startsWith('Sparse match for ') || reason.startsWith('Weak evidence for ')) return reason + ' Specify the intended operation or product.';
+    if (reason.startsWith('Cannot distinguish ')) return reason + ' Specify a distinguishing task or invoke a skill explicitly.';
     return reason.includes('exclusion applied')
       ? `Narrow the exclusion in ${expectedSkill} so it allows this task.`
       : `Add this prompt's task and keywords to the description of ${expectedSkill}.`;
@@ -94,14 +111,24 @@ function explanationLines({ expectedSkill, blockedBy, explanation }) {
     const label = `#${c.rank} ${c.name}${c.rank === expectedRank ? ' (expected)' : ''}`;
     const parts = [`${label}: ${c.score.toFixed(3)}`, `terms: ${c.matchedTerms.join(', ') || 'none'}`];
     if (c.invocationBonus) parts.push(`invocation +${c.invocationBonus.toFixed(3)}`);
+    if (c.outputFormat) parts.push(`output format: ${c.outputFormat}`);
     if (c.nameBonus) parts.push(`name +${c.nameBonus.toFixed(3)}`);
     if (c.phraseBonus) parts.push(`phrase +${c.phraseBonus.toFixed(3)}`);
+    if (c.databasePhrase) parts.push(`database task: ${c.databasePhrase}`);
+    if (c.languageVariant) parts.push(`preferred language variant: ${c.languageVariant}`);
+    if (c.sdkFamily) parts.push(`preferred SDK: ${c.sdkFamily}`);
+    if (c.languageConflict) parts.push(`conflicts with language cue: ${c.languageConflict}`);
+    if (c.declined) parts.push('explicitly declined');
+    if (c.ambiguity) parts.push(`abstained: ${c.ambiguity}`);
+    if (c.missingCorrection) parts.push('no prior user correction');
+    if (c.unmatchedTask) parts.push(`unmatched task: ${c.unmatchedTask}`);
     if (c.coverage < 1) parts.push(`coverage x${c.coverage.toFixed(2)}`);
     if (c.exclusion) parts.push(`exclusion "${c.exclusion}" -${percent(c.penalty)}`);
     lines.push(parts.join(' | '));
   }
+  if (explanation.expectedStatus) lines.push(`Expected candidate: ${explanation.expectedStatus}`);
   if (blockedBy) lines.push(`${expectedSkill} (expected): not in routing catalog (${blockedBy})`);
-  else if (expectedSkill !== 'NONE' && !expectedRank) lines.push(`${expectedSkill} (expected): unranked`);
+  else if (explanation.expectedStatus === 'NO_MATCH') lines.push(`${expectedSkill} (expected): unranked`);
   lines.push(`Suggestion: ${suggestion}`);
   return lines;
 }

@@ -1,6 +1,6 @@
 import { normalizeCases } from './evals.mjs';
 import { splitTriggerText } from './lint-tokens.mjs';
-import { createLocalRouter } from './router-local.mjs';
+import { closeScores, createLocalRouter } from './router-local.mjs';
 import { createLLMRouter } from './router-llm.mjs';
 
 // Each file counts once, even when the linter reports several errors on it.
@@ -33,26 +33,27 @@ export function routingCatalog(skills) {
   return prepareCatalog(skills).catalog;
 }
 
-async function routePrompts(samples, route, concurrency) {
+async function routePrompts(samples, route, concurrency, grade) {
   const jobs = new Map();
-  for (const { prompt, id } of samples) if (!jobs.has(prompt)) jobs.set(prompt, id);
+  for (const sample of samples) {
+    if (!jobs.has(sample.prompt)) jobs.set(sample.prompt, []);
+    jobs.get(sample.prompt).push(sample);
+  }
   const pending = jobs.entries();
-  const decisions = new Map();
   let failure;
   async function worker() {
-    for (const [prompt, id] of pending) {
+    for (const [prompt, group] of pending) {
       if (failure) break;
       try {
-        decisions.set(prompt, await route(prompt));
+        grade(group, await route(prompt));
       } catch (error) {
-        failure ??= new Error(`Case ${id}: ${error.message}`, { cause: error });
+        failure ??= new Error(`Case ${group[0].id}: ${error.message}`, { cause: error });
         break;
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(jobs.size, concurrency) }, worker));
   if (failure) throw failure;
-  return decisions;
 }
 
 function scriptOf(text) {
@@ -63,7 +64,7 @@ function scriptOf(text) {
 }
 
 // Grade after routing: the same prompt may have different labels in different cases.
-function explainFailure({ expectedSkill, actualSkill, prompt, blockedBy }, ranked, threshold, descriptions) {
+function explainFailure({ expectedSkill, actualSkill, prompt, blockedBy, reason }, ranked, threshold, descriptions) {
   const index = ranked.findIndex(c => c.name === expectedSkill);
   const expected = ranked[index];
   const candidates = [];
@@ -71,13 +72,24 @@ function explainFailure({ expectedSkill, actualSkill, prompt, blockedBy }, ranke
     if (ranked[i]) candidates.push({ rank: i + 1, ...ranked[i] });
   }
   const [top, second] = ranked;
-  const topGap = second ? top.score - second.score : null;
+  const topGap = second && !second.missingCorrection && !top.languageVariant && !top.sdkFamily ? top.score - second.score : null;
   const selected = actualSkill !== 'NONE';
-  const suppressed = expected && (expected.penalty === 1 ||
+  const suppressed = expected && ((expected.unmatchedTask && expected.score > 0) || expected.declined || expected.missingCorrection || expected.languageConflict || expected.penalty === 1 ||
     (expected.scoreBeforeExclusion >= threshold && expected.score < threshold));
+  // An invocation bypasses every other candidate, even if their terms occur in the request.
+  let expectedStatus = null;
+  if (expectedSkill !== 'NONE') {
+    if (blockedBy) expectedStatus = 'NOT_IN_CATALOG';
+    else if (!expected && top?.invocationBonus) expectedStatus = 'NOT_EVALUATED';
+    else if (!expected) expectedStatus = 'NO_MATCH';
+    else if (suppressed) expectedStatus = 'EXCLUDED';
+    else if (expected.score < threshold) expectedStatus = 'BELOW_THRESHOLD';
+    else expectedStatus = selected ? 'OUTRANKED' : 'ABSTAINED';
+  }
   let code;
   if (expectedSkill === 'NONE') code = 'FALSE_TRIGGER';
   else if (selected) code = 'WRONG_SKILL';
+  else if (top?.ambiguity || top?.unmatchedTask === 'multiple deliverables') code = 'ABSTAINED';
   else if (!expected) code = 'NO_MATCH';
   else code = suppressed ? 'EXCLUDED' : 'BELOW_THRESHOLD';
 
@@ -86,14 +98,22 @@ function explainFailure({ expectedSkill, actualSkill, prompt, blockedBy }, ranke
   if (blockedBy) {
     signals.push('NOT_IN_CATALOG');
     if (blockedBy === 'duplicate-name') signals.push('DUPLICATE_NAME');
-  } else if (!expected && descriptions.has(expectedSkill)) {
+  } else if (expectedStatus === 'NO_MATCH') {
     const request = scriptOf(prompt);
     const target = scriptOf(splitTriggerText(descriptions.get(expectedSkill)).positive);
     if (request && target && request !== target) signals.push('LANGUAGE_MISMATCH');
   }
-  if (selected && second?.score > 0 && second.score >= threshold && topGap <= top.score * 0.05) {
+  if (top?.languageVariant) signals.push('LANGUAGE_VARIANT');
+  if (top?.sdkFamily) signals.push('SDK_FAMILY');
+  if (top?.languageConflict) signals.push('SDK_LANGUAGE_CONFLICT');
+  if (top?.declined) signals.push('EXPLICITLY_DECLINED');
+  if ((selected || top?.ambiguity) && top?.unresolvedFamily && expected?.unresolvedFamily === top.unresolvedFamily) signals.push('SDK_LANGUAGE_UNCLEAR');
+  if (expected?.missingCorrection) signals.push('MISSING_CORRECTION');
+  if (expected?.unmatchedTask) signals.push('TASK_MISMATCH');
+  if ((selected || top?.ambiguity) && topGap !== null && second.score > 0 && second.score >= threshold && closeScores(top.score, second.score)) {
     signals.push('AMBIGUOUS_MATCH');
   }
+  if (top?.ambiguity && top.ambiguity !== 'tie') signals.push('WEAK_EVIDENCE');
   if (selected && top.nameOnly) signals.push('NAME_ONLY_MATCH');
 
   let suggestion;
@@ -101,10 +121,34 @@ function explainFailure({ expectedSkill, actualSkill, prompt, blockedBy }, ranke
     suggestion = `Multiple files declare ${expectedSkill}. Scan one distribution at a time or give each skill a unique name and matching folder.`;
   } else if (blockedBy) {
     suggestion = `Resolve the ${blockedBy} error for ${expectedSkill} before tuning its trigger wording.`;
+  } else if (expectedStatus === 'NOT_EVALUATED') {
+    suggestion = `The explicit command targets ${top.name}. Check the invocation and case label before editing ${expectedSkill}.`;
   } else if (signals.includes('LANGUAGE_MISMATCH')) {
     suggestion = `No positive terms matched ${expectedSkill}. The prompt and description use different scripts. Local routing does not translate; add task terms in the prompt's language or compare with LLM routing.`;
   } else if (code === 'FALSE_TRIGGER' && top.invocationBonus) {
     suggestion = `The prompt explicitly invokes ${actualSkill}. Check that this is meant to be a negative case.`;
+  } else if (top?.declined) {
+    suggestion = `Check whether the user ruled out ${top.name} or its SDK language before changing the description.`;
+  } else if (top?.languageConflict) {
+    suggestion = `No qualified ${top.languageConflict} variant resolved the conflict with ${top.name}. Check the available SDKs and the requested language.`;
+  } else if (top?.unmatchedTask === 'multiple deliverables') {
+    suggestion = 'Identify one primary deliverable or split the request into separate cases.';
+  } else if (top?.ambiguity === 'tie') {
+    suggestion = 'The leading candidates tied. Specify a distinguishing task, product or language, or invoke the intended skill explicitly.';
+  } else if (top?.ambiguity === 'single term' || top?.ambiguity === 'weak lead') {
+    suggestion = 'The runner-up matched more distinct task terms. Check the intended operation and add a distinguishing cue.';
+  } else if (top?.ambiguity) {
+    suggestion = reason + ' Specify the operation or product that identifies the intended skill.';
+  } else if (signals.includes('SDK_LANGUAGE_UNCLEAR')) {
+    suggestion = `The prompt did not resolve the language for ${top.unresolvedFamily}. Specify the implementation language or review whether the label is unique.`;
+  } else if (expected?.missingCorrection) {
+    suggestion = `Check whether the request contains a user correction. ${expectedSkill} excludes initial implementation work.`;
+  } else if (expected?.unmatchedTask) {
+    suggestion = `Check whether ${expectedSkill} supports the requested ${expected.unmatchedTask} task. If so, mention it explicitly in the description.`;
+  } else if (top?.sdkFamily) {
+    suggestion = `The product and language cues favored ${top.sdkFamily}. Check which SDK is the primary task and which is a dependency.`;
+  } else if (top?.languageVariant) {
+    suggestion = `The request favored the ${top.languageVariant} variant of ${second.name}. Check which implementation language the task requires.`;
   } else if (signals.includes('AMBIGUOUS_MATCH')) {
     const cause = topGap === 0 ? `A score tie favored ${actualSkill} by name.` : `${actualSkill} and ${second.name} scored within 5% of each other.`;
     suggestion = `${cause} Compare their task descriptions and clarify which skill should be primary.`;
@@ -121,7 +165,22 @@ function explainFailure({ expectedSkill, actualSkill, prompt, blockedBy }, ranke
   } else {
     suggestion = `Compare the matches for ${expectedSkill} and ${actualSkill}. Clarify which is the primary task.`;
   }
-  return { code, signals, threshold, topGap, expectedRank: expected ? index + 1 : null, candidates, suggestion };
+  return { code, signals, threshold, topGap, expectedStatus, expectedRank: expected ? index + 1 : null, candidates, suggestion };
+}
+
+// Groups use the exact prompt key the router sees. A conflicting group has
+// no single answer. This audit never changes the score of any given row.
+function auditPrompt(audit, group, invoked) {
+  const positives = group.filter(c => c.expectedSkill !== 'NONE');
+  if (!positives.length) return;
+  audit.duplicateRows += positives.length - 1;
+  const first = positives[0];
+  if (group.some(c => c.expectedSkill !== first.expectedSkill)) audit.conflictingPrompts++;
+  else if (invoked) audit.commands++;
+  else {
+    audit.remaining++;
+    if (first.passed) audit.passed++;
+  }
 }
 
 const ratio = (n, d) => d ? n / d : 0;
@@ -177,30 +236,37 @@ export function evaluate(skills, data, options) {
   return evaluateCatalog(prepareCatalog(skills), data, options);
 }
 
-export async function evaluateCatalog({ names, catalog, blockedByName }, data, options = {}) {
+export async function evaluateCatalog({ names, catalog, blockedByName, discovery }, data, options = {}) {
   const { mode = 'local', concurrency = 3 } = options;
-  const samples = normalizeCases(data, names);
+  const samples = normalizeCases(data, names, discovery.discovered);
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('--concurrency must be a positive integer.');
   if (options.explain && mode !== 'local') throw new Error('--explain requires --mode local.');
   const llm = mode === 'llm' ? createLLMRouter(catalog, options) : null;
   if (!samples.length) return null;
   const { route, ...settings } = llm ?? createLocalRouter(catalog, options);
-  const decisions = await routePrompts(samples, route, concurrency);
-  const cases = samples.map(sample => {
-    const { candidates, ...decision } = decisions.get(sample.prompt);
-    return { ...sample, ...decision, passed: decision.selectedSkill === sample.expectedSkill };
-  });
-  const summary = summarize(cases, names);
   const descriptions = options.explain ? new Map(catalog.map(s => [s.name, s.description])) : null;
+  const explanations = new Map();
+  const audit = { duplicateRows: 0, conflictingPrompts: 0, commands: 0, remaining: 0, passed: 0 };
+  // Retain only the compact failure details, never a batch of full rankings.
+  await routePrompts(samples, route, concurrency, (group, { candidates, ...decision }) => {
+    for (const sample of group) {
+      const passed = sample.expectedSkill === decision.selectedSkill;
+      Object.assign(sample, decision, { passed });
+      if (descriptions && !passed) {
+        const failure = { ...sample, actualSkill: decision.selectedSkill, blockedBy: blockedByName.get(sample.expectedSkill) };
+        explanations.set(sample.id, explainFailure(failure, candidates, settings.threshold, descriptions));
+      }
+    }
+    if (descriptions) auditPrompt(audit, group, candidates[0]?.invocationBonus);
+  });
+  const summary = summarize(samples, names);
+  if (descriptions) summary.positiveAudit = audit;
   for (const failure of summary.collisions) {
     const { expectedSkill } = failure;
     if (expectedSkill !== 'NONE' && blockedByName.has(expectedSkill)) {
       failure.blockedBy = blockedByName.get(expectedSkill);
     }
-    if (descriptions) {
-      const { candidates } = decisions.get(failure.prompt);
-      failure.explanation = explainFailure(failure, candidates, settings.threshold, descriptions);
-    }
+    if (descriptions) failure.explanation = explanations.get(failure.id);
   }
-  return { mode, ...settings, ...summary, cases };
+  return { mode, ...settings, ...summary, cases: samples };
 }

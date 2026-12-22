@@ -1,14 +1,57 @@
-# skill-trigger — Agent Skill Linter, Token Auditor & Trigger Evaluator
+# skill-trigger — Check and test Agent Skills
 
-skill-trigger is a zero-dependency Node.js CLI that validates SKILL.md files against the Agent Skills specification, estimates progressive-disclosure token budgets, detects multi-skill trigger collisions, and benchmarks routing accuracy for Claude Code, Cursor, Codex, and Antigravity.
+[中文](https://github.com/fonecc/skill-trigger/blob/main/README.zh-CN.md) · [Reference](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.md) · [Benchmarks](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/README.md) · [v0.3.0 Release notes](https://github.com/fonecc/skill-trigger/blob/main/docs/v0.3.0.md)
 
-![Terminal output from npx @fonecc/skill-trigger ./skills --explain showing one WRONG_SKILL collision in five local cases](https://raw.githubusercontent.com/fonecc/skill-trigger/main/assets/skill-trigger-explain.png)
+Check `SKILL.md` files, estimate context costs and find descriptions that compete for the same requests. Bring your own prompts to see which skill the local simulator selects and why a case failed.
 
-**Why did “Convert speech to text.” trigger `speech`?** The local router missed one of [five test cases](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/speech-routing-cases.json). Both [OpenAI skills](https://github.com/openai/skills/tree/49f948faa9258a0c61caceaf225e179651397431/skills/.curated) matched “speech” and “text” on this prompt. `--explain` shows the 1.386-point name bonus that pushed `speech` above the cutoff.
+**Node.js 20+ · Zero runtime dependencies · Offline by default after installation**
 
-**Sample project results**
+## Check a directory
 
-[![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%20100%25-0969da)](https://github.com/fonecc/skill-trigger) · [Sample skills](https://github.com/fonecc/skill-trigger/tree/main/test/fixtures/skills) · [12 test prompts](https://github.com/fonecc/skill-trigger/blob/main/test/fixtures/skills/evals/trigger-cases.json) · [Simplified Chinese](https://github.com/fonecc/skill-trigger/blob/main/README.zh-CN.md)
+```sh
+npx @fonecc/skill-trigger ./skills
+```
+
+Check `Routing eligible` first. Invalid frontmatter, invalid names and duplicate names can remove skills from the candidate list. Without test cases you still get lint findings, token estimates and description overlap warnings. The token grade measures budget only.
+
+For repeated use, run `npm install -g @fonecc/skill-trigger` and then `skill-trigger ./skills`.
+
+## Test when a skill should and should not trigger
+
+Run `npx @fonecc/skill-trigger init ./skills` once. Replace the templates in `skills/evals/trigger-cases.json` with real requests. Only `init --force` overwrites an existing case file.
+
+Use one primary skill per request. Replace `code-review` with a name from your directory. Use `null` when no skill should run.
+
+```json
+[
+  { "prompt": "Check the error handling in this patch.", "expectedSkill": "code-review" },
+  { "prompt": "How do I run the tests locally?", "expectedSkill": null }
+]
+```
+
+```sh
+npx @fonecc/skill-trigger ./skills --explain
+npx @fonecc/skill-trigger ./skills --format json > report.json
+```
+
+| Result | What to check |
+| --- | --- |
+| `FALSE_TRIGGER` | A negative request selected a skill. Look for wording shared with unrelated tasks. |
+| `WRONG_SKILL` | Compare the winner with the expected skill. Check the operation, input and deliverable. |
+| `ABSTAINED` | Evidence was weak or ambiguous. On a positive case this still counts as a failure. |
+
+**Local results are simulations.** The router ranks names and descriptions and can miss intent, negation or a multi-step task. To check actual activation, repeat the prompts in your client and inspect its tool calls. Optional `--mode llm` sends prompts, names and descriptions to the chosen provider. Keep JSON reports private because they include prompts, paths and skill contents.
+
+## Use in CI
+
+`npx @fonecc/skill-trigger ./skills --strict` also fails on non-advisory warnings, an empty catalog or accuracy below 85% by default. With no cases, the accuracy check is skipped. Compare [versions on identical inputs](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.md#compare-local-versions) to catch regressions hidden by a higher overall score.
+
+<details>
+<summary>Reproduce the sample report · 3 skills, 12 example prompts</summary>
+
+Run `node bin/skill-trigger.mjs test/fixtures/skills --format markdown --badge` from the checkout. These scores cover only the bundled example.
+
+[![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%20100%25-0969da)](https://github.com/fonecc/skill-trigger) · [Sample skills](https://github.com/fonecc/skill-trigger/tree/main/test/fixtures/skills) · [12 test prompts](https://github.com/fonecc/skill-trigger/blob/main/test/fixtures/skills/evals/trigger-cases.json)
 
 Routing eligible: 3/3
 
@@ -22,138 +65,6 @@ Routing eligible: 3/3
 
 <sub>Benchmarked with [skill-trigger](https://github.com/fonecc/skill-trigger) · Mode: local · 12 cases</sub>
 
-## Quick Start (30 seconds)
-
-Node.js 20+. Only the optional OpenAI command needs `OPENAI_API_KEY`.
-
-```sh
-npx @fonecc/skill-trigger ./skills
-npx @fonecc/skill-trigger init ./skills
-npx @fonecc/skill-trigger ./skills --mode llm --provider openai
-npx @fonecc/skill-trigger ./skills --update-readme README.md
-```
-
-Prefer a global install? Run `npm install -g @fonecc/skill-trigger`, then `skill-trigger ./skills`.
-
-`init` writes two positive and two negative prompts per skill to `skills/evals/trigger-cases.json`. Replace the templates with real requests. Only `init --force` overwrites cases.
-
-**Check the catalog first.** `Routing eligible: X/Y` counts the files that can participate in routing out of all discovered skills, even without eval cases. JSON exposes `discovery.discovered`, `discovery.eligible` and `discovery.blocked`. Each blocked file counts once, in priority order `duplicate-name`, `name-format`, `frontmatter-valid`. All its lint findings remain in `skills[].errors`. Duplicates are all excluded; scan independent distributions separately. Other lint errors (e.g. description too long) do not automatically remove a candidate.
-
-**Explain a failed local case:** `npx @fonecc/skill-trigger ./skills --explain`
-
-Each case tests one **primary skill** or `NONE`, not a sequence of agent actions. For a cross-format request, decide which skill you expect to be primary. `--explain` shows the two highest-scoring candidates and the expected skill even if it ranked lower or didn't match. Check the matching words, name and phrase bonuses, coverage discount, exclusion penalty and cutoff before changing a description. This explains the local simulation, not a client's internal routing.
-
-Failures are classified as `FALSE_TRIGGER` (expected none), `WRONG_SKILL` (another skill selected), or, if nothing was selected, `NO_MATCH`, `BELOW_THRESHOLD` or `EXCLUDED`. Terminal and Markdown reports include suggestions. JSON puts the details in `evaluation.collisions[].explanation`; `penalty` is the fraction deducted and `expectedRank` is null for an unranked target or `NONE`. Reports written to a README never include the explanations. The flag requires a local check, not `init` or `--mode llm`.
-
-`evaluation.collisions[].blockedBy` identifies a known but ineligible target, even if another skill won. It still counts as a failed case; an unknown label is a case-file error. `--explain` keeps the failure code and adds `explanation.signals` for diagnostics that can coexist:
-
-- `NOT_IN_CATALOG` (also `DUPLICATE_NAME` for a name conflict): resolve eligibility before editing the trigger wording.
-- `LANGUAGE_MISMATCH`: no positive match for the target, and one side uses only Han letters while the other uses only Latin letters. This is a script hint, not language detection. Local matching does not translate.
-- `AMBIGUOUS_MATCH`: both leading scores are positive and clear the cutoff, and the gap is at most 5% of the winner's score. Exact ties are resolved by skill name.
-- `NAME_ONLY_MATCH`: the complete normalized name matched without an explicit invocation, and no additional task terms matched.
-
-Signals never change ranking, accuracy, or exit status.
-
-**Share the result.** Put these markers in your README. The last command updates only the block between them. It checks `skills/README.md` first, then the project README. No markers? It prints a block to paste instead.
-
-```html
-<!-- skill-trigger:start -->
-<!-- skill-trigger:end -->
-```
-
-## Optional Claude Code plugin
-
-From the repository checkout, run `claude --plugin-dir "$PWD"` with a Claude Code build that supports function hooks (validated on 2.1.330) and Node.js 20+ on PATH. Successful Claude Code `Edit` and `Write` calls on `SKILL.md` run the bundled single-file linter and show a brief notification if it finds an issue. Clean edits stay quiet. The hook starts a local Node.js process and reads the edited file and checks its relative link targets. It does not install packages, call a model, or block edits. Shell and external editor changes are not watched. For cross-skill checks, token budgets and routing use the CLI.
-
-## Why `skill-trigger`?
-
-Test whether your AI Agent Skills actually trigger, don't collide, and don't bloat context — zero dependencies, 1-second local check + README badge.
-
-| | Static linter | Full agent sandbox | `skill-trigger` |
-| --- | --- | --- | --- |
-| What runs? | File checks | Agent, tools and tasks | ~1 s local routing simulation or LLM routing |
-| Wrong skill? | Not tested | Inspect execution traces | Collision matrix: expected vs. actual, with fixes |
-| Context cost? | File size | Session usage | Always-on, body and on-demand tokens |
-| Setup | Rule config | Runtime, credentials, sandbox | Node.js only, zero dependencies |
-
-<details><summary>Cases, routers and reports</summary>
-
-Each prompt selects one skill or none. Use a JSON array or wrap it in `{"cases": [...]}`. `null` and `"NONE"` mean no skill should fire.
-
-```json
-[
-  { "prompt": "Check the error handling in this patch.", "expectedSkill": "code-review" },
-  { "prompt": "How do I run the tests locally?", "expectedSkill": null }
-]
-```
-
-`expectedSkills` also accepts `[]` for no match or `["code-review"]` for a single target. `shouldActivate` refers only to the named `skill`: `false` can still mean another skill should fire.
-
-- **Local:** BM25 ranks names and descriptions, including mixed English and Chinese. It discounts incidental matches and ignores work marked out of scope. Lists like `Not for ...` or `Do not trigger for ...` penalize matches; a full match vetoes a candidate. Conditions like `Do not trigger when ...` and `Skip if ...` are neither positive keywords nor keyword vetoes. The local router does not evaluate those conditions. `--threshold` sets the minimum score. Description overlap above 0.45 Jaccard warns even without cases.
-- **LLM:** Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`, or use `--mode llm --provider cli --cmd "claude -p"`. Only names, descriptions and the prompt go to the router. Override with `--model` or use `OPENAI_BASE_URL` for compatible APIs.
-- **Output:** `--format json` for CI, `--format markdown --badge` for a report, `NO_COLOR=1` for plain text. README updates omit prompts and diagnostics.
-- **Reproduce the example:** `node bin/skill-trigger.mjs test/fixtures/skills --format markdown --badge` from this checkout.
-
 </details>
 
-## Rules & Scoring
-
-| Rule | Check |
-| --- | --- |
-| `frontmatter-valid` | Valid frontmatter with nonempty `name` and `description`. Quote values containing `: `. |
-| `name-format` | Match the parent folder. Use 1-64 lowercase ASCII letters or digits with single hyphens. |
-| `description-length` | 1–1,024 characters. Warn below 60. |
-| `description-trigger-clarity` | Warn if the task or trigger is unclear. |
-| `description-negative-boundary` | Summary advisory when no explicit exclusion wording is detected; does not fail strict mode. |
-| `broken-relative-links` | Local links and images must resolve. |
-| `body-length` | Warn at 500 lines or more. |
-| `duplicate-name` | Each skill name must be unique. |
-
-Frontmatter uses a zero-dependency YAML subset, not a general YAML loader. It supports nested mappings, block lists (including mapping items), single-line lists of scalars, quoted strings, plain text folded across indented lines, and `|`/`>` blocks. `name` and `description` still require strings. Quote values containing `: ` or use a block for prose.
-
-| Token grade | A | B | C | D |
-| --- | ---: | ---: | ---: | ---: |
-| Always-on: name + description | ≤120 | ≤200 | ≤300 | >300 |
-| Body: loaded on trigger | ≤2,500 | ≤4,500 | ≤7,000 | >7,000 |
-
-The worse of the two grades determines the estimated budget grade, not skill quality. On-demand `references/` do not count toward it. Lint, budget estimates, and routing metrics are reported separately. Routing is not evaluated without cases. Local and LLM router metrics do not measure native Skill activation.
-
-JSON reports no longer have a project-level `score` or `grade`; use `skills[].grade` for the estimated budget and `evaluation` for routing metrics.
-
-**Exit codes:** `0` pass · `1` lint errors · `2` usage, configuration or runtime errors. `--strict` also returns `1` for warnings (except the exclusion-wording advisory), no skills or accuracy below `--min-accuracy` (default 85%). No cases means no accuracy gate.
-
-## FAQ
-
-### How do I test whether my SKILL.md actually triggers in Claude Code or Cursor?
-
-Run `npx @fonecc/skill-trigger init ./skills`, add prompts that should and shouldn't trigger the skill to `skills/evals/trigger-cases.json`, then run `npx @fonecc/skill-trigger ./skills`. To verify actual activation, replay the same prompts in Claude Code or Cursor and check which skill loads.
-
-### How do I detect trigger collisions between multiple agent skills?
-
-Scan all skills together with `npx @fonecc/skill-trigger ./skills`. Overlap warnings flag similar descriptions even without test cases. For failed cases, the collision matrix shows the expected and selected skills side by side.
-
-### Does skill-trigger require an LLM API key?
-
-No. The default `--mode local` runs offline without an API key and typically finishes in about one second for a small suite. Use `--mode llm` for optional model-based routing.
-
-## GitHub Actions
-
-Add this step to a PR job after checkout:
-
-```yaml
-- name: Check skill triggers
-  env: { npm_config_yes: 'true' }
-  run: npx @fonecc/skill-trigger ./skills
-```
-
-Or save this workflow as `.github/workflows/skills.yml`:
-
-```yaml
-on: pull_request
-jobs:
-  skills:
-    runs-on: ubuntu-latest
-    steps: [{ uses: actions/checkout@v4 }, { run: npx @fonecc/skill-trigger ./skills }]
-```
-
-[MIT](https://github.com/fonecc/skill-trigger/blob/main/LICENSE) · `npm test` · `npx @fonecc/skill-trigger --help`
+[CLI and plugin guide](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.md) · [Release checks](https://github.com/fonecc/skill-trigger/blob/main/docs/release.md) · [MIT](https://github.com/fonecc/skill-trigger/blob/main/LICENSE)

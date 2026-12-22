@@ -1,0 +1,12 @@
+[
+  ["Read the attached PDF and then create an editable PowerPoint presentation for the board.","pptx"],
+  ["Review the PowerPoint slides, then deliver a single PDF.","pdf"],
+  ["Read the Word document, extract the figures, then build an Excel workbook.","xlsx"],
+  ["Inspect the XLSX file, then write a Word document summarizing the results.","docx"],
+  ["先阅读这份 PDF，然后生成一份可编辑的 PowerPoint 演示文稿。","pptx"],
+  ["First review the PDF. The final deliverable is a sales.pptx file.","pptx"],
+  ["Extract the tables from the PDF into CSV.","pdf"],
+  ["Create both a PDF and a PowerPoint presentation.","NONE"],
+  ["The main deliverable is a PDF. Use the attached PPTX only as a reference.","pdf"],
+  ["Use the local pptx skill to turn the attached PDF into slides.","pptx"]
+]

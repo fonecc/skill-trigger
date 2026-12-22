@@ -152,11 +152,37 @@ test('reports eligibility before accuracy, counting one blocker per file without
   }
 });
 
+test('abstentions explain the competing skills without advising a lower cutoff', t => {
+  const root = project(t);
+  for (const name of ['deploy-studio', 'studio-deploy']) {
+    addSkill(root, name, 'Deploy a Studio website when the user asks to publish a preview of their app.');
+  }
+  writeFileSync(join(root, 'cases.json'), JSON.stringify([
+    { prompt: 'Deploy the Studio website.', expectedSkill: 'studio-deploy' },
+    { prompt: 'Deploy the Studio website.', expectedSkill: null },
+    { prompt: '/deploy-studio', expectedSkill: 'deploy-studio' },
+  ]));
+  const args = ['--eval', 'cases.json'];
+  const plain = run(root, ...args);
+  assert.match(plain.stdout, /Cannot distinguish deploy-studio from studio-deploy/);
+  for (const format of ['terminal', 'markdown']) {
+    const { stdout } = run(root, ...args, '--explain', '--format', format);
+    assert.match(stdout, /ABSTAINED/);
+    assert.match(stdout, /AMBIGUOUS_MATCH/);
+    assert.match(stdout, /abstained: tie/);
+    assert.doesNotMatch(stdout, /lowering the cutoff/);
+  }
+  const { evaluation } = JSON.parse(run(root, ...args, '--format', 'json').stdout);
+  assert.deepEqual([evaluation.tp, evaluation.tn, evaluation.fp, evaluation.fn], [1, 1, 0, 1]);
+});
+
 test('signals are local failure diagnostics, not new strict checks or public README content', t => {
   const root = project(t);
   addSkill(root, 'pdf', 'Read invoices and extract text from PDF files when a document is scanned.');
   writeFileSync(join(root, 'cases.json'), JSON.stringify([
     { prompt: 'What does PDF stand for?', expectedSkill: null },
+    { prompt: 'Someone sent me a PDF.', expectedSkill: null },
+    { prompt: 'Translate this PDF into German.', expectedSkill: 'pdf' },
     { prompt: '提取文件中的文字', expectedSkill: 'pdf' },
   ]));
   const file = join(root, 'README.md');
@@ -165,9 +191,11 @@ test('signals are local failure diagnostics, not new strict checks or public REA
   const terminal = run(root, ...args, '--update-readme', 'README.md');
   assert.equal(terminal.status, 0, terminal.stdout);
   assert.match(terminal.stdout, /\[FALSE_TRIGGER\] \[NAME_ONLY_MATCH\]/);
+  assert.match(terminal.stdout, /TASK_MISMATCH/);
+  assert.match(terminal.stdout, /unmatched task: translation/);
   assert.match(terminal.stdout, /\[NO_MATCH\] \[LANGUAGE_MISMATCH\]/);
   assert.match(run(root, ...args, '--format', 'markdown').stdout, /`LANGUAGE_MISMATCH`/);
-  assert.doesNotMatch(readFileSync(file, 'utf8'), /LANGUAGE_MISMATCH|NAME_ONLY_MATCH|translate|stand for|提取/);
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /LANGUAGE_MISMATCH|NAME_ONLY_MATCH|TASK_MISMATCH|translate|stand for|提取|Someone sent/i);
 });
 
 test('init creates two positive and two negative templates per skill and protects edits without --force', t => {
@@ -252,10 +280,13 @@ test('reproduces both README scorecards from the sample skills and prompts', () 
   const [heading, ...card] = markdown.stdout.trimEnd().split('\n\n');
   const generatedBadge = heading.replace(/^## skill-trigger /, '');
   for (const file of ['README.md', 'README.zh-CN.md']) {
-    const [intro] = readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n').split('\n## ', 1);
+    const text = readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n');
+    const [intro, details] = text.split('<details>');
     assert.match(intro, /^# skill-trigger \u{2014} .+\n/u);
-    assert.ok(intro.includes(generatedBadge), `${file} badge is out of date`);
-    assert.ok(intro.includes(card.join('\n\n')), `${file} scorecard is out of date`);
+    assert.ok(!intro.includes(generatedBadge), `${file} presents a sample as a project score`);
+    const sample = details?.split('</details>')[0] ?? '';
+    assert.ok(sample.includes(generatedBadge), `${file} badge is out of date`);
+    assert.ok(sample.includes(card.join('\n\n')), `${file} scorecard is out of date`);
   }
 });
 
@@ -531,6 +562,107 @@ test('diagnoses all three routing failures without publishing prompts in a READM
   assert.doesNotMatch(updated, /Private|Collision matrix|SKILL\.md|\d+ ms/);
 });
 
+test('--baseline pairs by ID and a fix cannot conceal a new error at the same accuracy', t => {
+  const root = project(t);
+  addSkill(root, 'review', review);
+  addSkill(root, 'notes', 'Draft release notes when maintainers have a changelog. Not for legal notices.');
+  const cases = [
+    { id: 'lost|<x>', prompt: '/notes', expectedSkill: 'review' },
+    { id: 'fixed', prompt: 'Unrelated weather', expectedSkill: null },
+    { id: 'unchanged', prompt: '/review', expectedSkill: 'review' },
+  ];
+  writeFileSync(join(root, 'cases.json'), JSON.stringify(cases));
+  const args = ['--eval', 'cases.json', '--strict', '--min-accuracy', '60'];
+  const plain = run(root, ...args, '--format', 'json');
+  assert.equal(plain.status, 0);
+  const baseline = JSON.parse(plain.stdout);
+  const [lost, fixed] = baseline.evaluation.cases;
+  Object.assign(lost, { selectedSkill: 'review', passed: true });
+  Object.assign(fixed, { selectedSkill: 'notes', passed: false });
+  baseline.evaluation.cases.reverse();
+  baseline.skills.reverse();
+  writeFileSync(join(root, 'before.json'), JSON.stringify(baseline));
+  args.push('--baseline', 'before.json', '--explain');
+  const checked = run(root, ...args, '--format', 'json');
+  assert.equal(checked.status, 1);
+  const { comparison, evaluation, ok } = JSON.parse(checked.stdout);
+  assert.equal(ok, false);
+  assert.equal(evaluation.accuracy, baseline.evaluation.accuracy);
+  assert.deepEqual(comparison.changes, [
+    { id: 'lost|<x>', expectedSkill: 'review', before: 'review', after: 'notes', kind: 'regressed' },
+    { id: 'fixed', expectedSkill: 'NONE', before: 'notes', after: 'NONE', kind: 'fixed' },
+  ]);
+  assert.equal(comparison.unchanged, 1);
+  const terminal = run(root, ...args).stdout;
+  assert.match(terminal, /1 regressed/);
+  assert.match(terminal, /--strict.*baseline/i);
+  assert.match(terminal, /2 commands/);
+  assert.doesNotMatch(terminal, /0\/0 passed/);
+  assert.match(terminal, /review -> notes/);
+  assert.match(terminal, /NOT_EVALUATED/);
+  assert.doesNotMatch(terminal, /review \(expected\): unranked/);
+  const md = run(root, ...args.filter(a => a !== '--strict'), '--format', 'markdown');
+  assert.equal(md.status, 0);
+  assert.match(md.stdout, /1 regressed/);
+  assert.ok(md.stdout.includes('lost\\|&lt;x&gt;'));
+});
+
+test('switching between two failed outcomes never counts as a fix', t => {
+  const root = project(t);
+  addSkill(root, 'review', review);
+  addSkill(root, 'notes', 'Draft release notes when maintainers have a changelog. Not for legal notices.');
+  const args = ['--eval', 'cases.json', '--format', 'json', '--strict', '--min-accuracy', '0'];
+  writeFileSync(join(root, 'cases.json'), JSON.stringify([
+    { prompt: '/review', expectedSkill: 'notes' }, { prompt: 'Weather tomorrow', expectedSkill: 'notes' },
+    { prompt: '/notes', expectedSkill: null },
+  ]));
+  const before = JSON.parse(run(root, ...args).stdout);
+  const [wrong, miss, extra] = before.evaluation.cases;
+  wrong.selectedSkill = 'NONE';
+  miss.selectedSkill = 'review';
+  extra.selectedSkill = 'review';
+  writeFileSync(join(root, 'before.json'), JSON.stringify(before));
+  const compared = run(root, ...args, '--baseline', 'before.json');
+  assert.equal(compared.status, 1);
+  const { comparison } = JSON.parse(compared.stdout);
+  assert.deepEqual(comparison.changes.map(c => c.kind), ['missToWrong', 'wrongToMiss', 'wrongToWrong']);
+  assert.equal(comparison.fixed, 0);
+  assert.equal(comparison.regressed, 0);
+});
+
+test('--baseline rejects incompatible inputs before publishing a scorecard', t => {
+  const root = project(t);
+  addSkill(root, 'review', review);
+  const args = ['--eval', 'cases.json', '--format', 'json'];
+  writeFileSync(join(root, 'cases.json'), JSON.stringify([
+    { prompt: '/review', expectedSkill: 'review' }, { prompt: 'Weather tomorrow', expectedSkill: null },
+  ]));
+  const json = run(root, ...args).stdout;
+  const file = join(root, 'before.json');
+  const readme = join(root, 'README.md');
+  writeFileSync(readme, startMarker + endMarker);
+  for (const mutate of [
+    r => r.evaluation.cases.pop(), r => r.evaluation.cases[0].id = 'case-2',
+    r => r.evaluation.cases[0].prompt += ' changed', r => r.evaluation.cases[1].expectedSkill = 'review',
+    r => r.evaluation.cases[0].selectedSkill = 'missing', r => r.evaluation.cases[0].passed = false,
+    r => r.evaluation.threshold = 999, r => r.evaluation.mode = 'llm', r => r.evaluation.passed = 0,
+    r => r.skills[0].frontmatter.description += ' changed', r => r.evaluation = null,
+  ]) {
+    const before = JSON.parse(json);
+    mutate(before);
+    writeFileSync(file, JSON.stringify(before));
+    const result = run(root, ...args, '--baseline', file, '--update-readme', readme);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /baseline/i);
+    assert.equal(readFileSync(readme, 'utf8'), startMarker + endMarker);
+  }
+  writeFileSync(file, json);
+  assert.equal(run(root, ...args, '--baseline', file, '--strict').status, 0);
+  assert.equal(run(root, 'init', '--baseline', file).status, 2);
+  assert.equal(run(root, '--mode', 'llm', '--baseline', file).status, 2);
+  assert.equal(run(root, '--baseline', file).status, 2);
+});
+
 test('--explain only annotates local failures and never publishes diagnostics to a README', t => {
   const root = project(t);
   addSkill(root, 'reports', 'Generate accounting reports when the finance team requests a summary. Not for <payroll>.');
@@ -606,6 +738,27 @@ test('validates LLM configuration even when there are no cases to send', t => {
   assert.equal(configured.status, 0);
   assert.match(configured.stdout, /Mode: llm:gpt-4o-mini/);
   assert.match(configured.stdout, /skill-trigger init/);
+});
+
+test('reads skill-creator trigger queries only for a single discovered skill', t => {
+  const root = project(t);
+  addSkill(root, 'review', review);
+  const file = join(root, 'eval_queries.json');
+  writeFileSync(file, JSON.stringify([
+    { query: 'Review code changes for missing tests.', should_trigger: true },
+    { query: 'Draft release notes.', should_trigger: false },
+  ]));
+  const args = ['--eval', file, '--format', 'json'];
+  const result = run(root, 'skills/review', ...args);
+  assert.equal(result.status, 0, result.stderr);
+  const { evaluation } = JSON.parse(result.stdout);
+  assert.deepEqual(evaluation.cases.map(c => c.expectedSkill), ['review', 'NONE']);
+  assert.equal(evaluation.passed, 2);
+
+  addSkill(root, 'broken', 'Use for: diagrams');
+  const ambiguous = run(root, 'skills', ...args);
+  assert.equal(ambiguous.status, 2);
+  assert.match(ambiguous.stderr, /should_trigger.*single/i);
 });
 
 test('routes mixed Chinese and English queries by description, not by skill name', t => {

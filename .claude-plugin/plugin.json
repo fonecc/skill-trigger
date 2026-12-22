@@ -1,6 +1,6 @@
 {
   "name": "skill-trigger",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Lint SKILL.md after Claude Code edits it.",
   "author": {
     "name": "fonecc"
