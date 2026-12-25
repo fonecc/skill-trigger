@@ -9,6 +9,10 @@ const field = /^([\p{L}\p{N}_.\/-]+)[ \t]*:(?:[ \t]+(.*))?$/u;
 const listItem = /^-(?:[ \t]+|$)/;
 const unquotedColon = /:(?:[ \t]|$)/;
 const stripComment = text => text.replace(/(?:^|[ \t])#.*/, '').trimEnd();
+// Check only plain name and description values. Metadata retains its original text.
+const invalidPlainStart = /^(?:[-?](?:[ \t]|$)|[{},\]@`%])/;
+const nonTextLiteral = /^(?:~|null|Null|NULL|true|True|TRUE|false|False|FALSE|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+const numericLiteral = /^(?:0o[0-7]+|0x[\da-fA-F]+|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)$/;
 
 function readBlock(lines, start, end, parentIndent, style) {
   const parts = [];
@@ -188,11 +192,14 @@ export function parseFrontmatter(source) {
       continue;
     }
     const style = stripComment(scalar);
-    const parsed = /^[|>][+-]?$/.test(style)
-      ? readBlock(lines, i + 1, end, indent, style)
+    const block = /^[|>][+-]?$/.test(style);
+    const parsed = block ? readBlock(lines, i + 1, end, indent, style)
       : readPlain(lines, i, end, indent, scalar);
     if (parsed.invalidLine) {
       errors.push({ code: 'UNQUOTED_COLON', line: parsed.invalidLine, message: `${key} contains an unquoted ": ". Quote the entire value or use a | or > block.` });
+    } else if (!block && fields === frontmatter && (key === 'name' || key === 'description') &&
+        (invalidPlainStart.test(parsed.value) || nonTextLiteral.test(parsed.value) || numericLiteral.test(parsed.value))) {
+      errors.push({ code: 'INVALID_SCALAR', line: i + 1, message: `${key} must be a string. Quote the entire value or use a | or > block.` });
     } else {
       fields[key] = parsed.value;
     }
@@ -213,9 +220,15 @@ function markdownLinkLines(body, firstLine) {
     }
   }
 
-  let fence;
-  for (const line of body.split('\n')) {
+  let fence, inComment = false;
+  for (let line of body.split('\n')) {
     lineNumber++;
+    if (inComment) {
+      const end = line.indexOf('-->');
+      if (end < 0) continue;
+      line = line.slice(end + 3);
+      inComment = false;
+    }
     const marker = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
     if (fence) {
       if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
@@ -225,7 +238,11 @@ function markdownLinkLines(body, firstLine) {
       fence = marker;
       continue;
     }
-    const prose = line.replace(/(`+).*?\1/g, '');
+    // Consume whichever opens first so literal comment markers in code stay inert.
+    const prose = line.replace(/(`+).*?\1|<!--.*?(-->|$)/g, (_, code, end) => {
+      if (end === '') inComment = true;
+      return code ? '' : ' ';
+    });
     const ref = definition.exec(prose);
     if (ref) addPath(ref);
     for (const match of prose.matchAll(inline)) {

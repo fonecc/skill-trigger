@@ -15,7 +15,7 @@ export function readCases(file, optional) {
   }
 }
 
-function singleTarget({ expectedSkills, expectedSkill, skill, shouldActivate }, names, path) {
+function singleTarget({ expectedSkills, expectedSkill }, names, path) {
   if (!Array.isArray(expectedSkills) || expectedSkills.length > 1) {
     throw new Error(`${path}.expectedSkills must be an array with at most one skill. Routing is single-select.`);
   }
@@ -25,13 +25,6 @@ function singleTarget({ expectedSkills, expectedSkill, skill, shouldActivate }, 
   const target = expectedSkills[0] ?? 'NONE';
   if (expectedSkill !== undefined && (expectedSkill ?? 'NONE') !== target) {
     throw new Error(`${path}.expectedSkill conflicts with expectedSkills.`);
-  }
-  // shouldActivate applies to the probed skill, not to the whole catalog.
-  if ((skill !== undefined || shouldActivate !== undefined) && !names.has(skill)) {
-    throw new Error(`${path}.skill must name a known skill.`);
-  }
-  if (shouldActivate !== undefined && shouldActivate !== (skill === target)) {
-    throw new Error(`${path}.shouldActivate must be ${skill === target} for skill "${skill}".`);
   }
   return target;
 }
@@ -45,6 +38,10 @@ export function normalizeCases(data, names, discovered = names.size) {
     if (typeof id !== 'string' || !id.trim() || ids.has(id)) throw new Error(`${path}.id must be a unique, non-empty string.`);
     ids.add(id);
 
+    const { skill, shouldActivate, shouldTrigger } = sample;
+    if ((skill !== undefined || shouldActivate !== undefined || shouldTrigger !== undefined) && !names.has(skill)) {
+      throw new Error(`${path}.skill must name a known skill.`);
+    }
     let { prompt, expectedSkill } = sample;
     if (sample.should_trigger !== undefined) {
       if (discovered !== 1) throw new Error(`${path}.should_trigger requires a single SKILL.md. Scan its directory or use prompt and expectedSkill.`);
@@ -53,20 +50,24 @@ export function normalizeCases(data, names, discovered = names.size) {
       if (['prompt', 'expectedSkill', 'expectedSkills', 'shouldActivate', 'shouldTrigger'].some(key => key in sample)) {
         throw new Error(`${path}.should_trigger cannot be mixed with other case formats.`);
       }
-      if (sample.skill !== undefined && !names.has(sample.skill)) throw new Error(`${path}.skill must name the scanned skill.`);
       prompt = sample.query;
       expectedSkill = sample.should_trigger ? [...names][0] : null;
     } else if (sample.expectedSkills !== undefined) {
       expectedSkill = singleTarget(sample, names, path);
-    } else if (prompt === undefined && expectedSkill === undefined && typeof sample.shouldTrigger === 'boolean') {
-      if (!names.has(sample.skill)) throw new Error(`${path}.skill must name a known skill.`);
+    } else if (prompt === undefined && expectedSkill === undefined && typeof shouldTrigger === 'boolean') {
       prompt = sample.query;
-      expectedSkill = sample.shouldTrigger ? sample.skill : null;
+      expectedSkill = shouldTrigger ? skill : null;
     }
     if (typeof prompt !== 'string' || !prompt.trim()) throw new Error(`${path}.prompt must be a non-empty string.`);
     if (expectedSkill === null) expectedSkill = 'NONE';
     if (expectedSkill !== 'NONE' && !names.has(expectedSkill)) {
       throw new Error(`${path}.expectedSkill must be a known skill, null or "NONE".`);
+    }
+    // Activation labels apply to the probed skill, not to the whole catalog.
+    for (const key of ['shouldActivate', 'shouldTrigger']) {
+      if (sample[key] !== undefined && sample[key] !== (skill === expectedSkill)) {
+        throw new Error(`${path}.${key} must be ${skill === expectedSkill} for skill "${skill}".`);
+      }
     }
     const type = expectedSkill === 'NONE' ? 'negative' : 'positive';
     if (sample.type !== undefined && sample.type !== type) {

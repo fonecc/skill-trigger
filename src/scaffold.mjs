@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { splitTriggerText } from './lint-tokens.mjs';
 import { keywords } from './router-local.mjs';
 
-function templates({ name, frontmatter }) {
+function templates({ name, frontmatter }, index, skills) {
   const description = typeof frontmatter.description === 'string' ? frontmatter.description : '';
   const { positive, exclusions } = splitTriggerText(description);
   const title = keywords(name);
@@ -12,11 +12,15 @@ function templates({ name, frontmatter }) {
   const related = terms.filter(word => !title.includes(word));
   const exclusion = exclusions.map(text => text.trim().replace(/^(?:for|to|when)\s+/i, '')).find(Boolean);
   const term = related[0] ?? title[0] ?? name;
+  // Another skill may handle a task excluded by this one.
+  const negatives = skills.length > 1
+    ? [1, 2].map(n => `[Replace with a request that no skill in this catalog should handle (#${2 * index + n}).]`)
+    : [`What does "${term}" mean in a glossary?`,
+      exclusion ? `I need help with ${exclusion}.` : `Translate "${related.at(-1) ?? term}" into Spanish.`];
   return [
     { prompt: `/${name} [describe your input]`, expectedSkill: name },
     { prompt: `Help me with [a task involving ${topic}].`, expectedSkill: name },
-    { prompt: `What does "${term}" mean in a glossary?`, expectedSkill: null },
-    { prompt: exclusion ? `I need help with ${exclusion}.` : `Translate "${related.at(-1) ?? term}" into Spanish.`, expectedSkill: null },
+    ...negatives.map(prompt => ({ prompt, expectedSkill: null })),
   ];
 }
 

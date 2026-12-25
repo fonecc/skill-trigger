@@ -7,15 +7,20 @@ const repository = 'https://github.com/fonecc/skill-trigger';
 const columns = ['Skill', 'Lint', 'Est. Always-On', 'Est. Body', 'Budget Grade', 'Recall', 'FPR'];
 const startMarker = '<!-- skill-trigger:start -->';
 const endMarker = '<!-- skill-trigger:end -->';
-const percent = value => `${(value * 100).toFixed(1)}%`;
 const oneLine = value => stripVTControlCharacters(String(value)).replace(/[\s\p{Cc}]+/gu, ' ').trim();
+
+function percent(value, denominator = 1) {
+  if (!denominator) return '—';
+  const rounded = (value * 100).toFixed(1);
+  return value < 1 && rounded === '100.0' ? '>99.9%' : `${rounded}%`;
+}
 
 function routingLabel(evaluation) {
   return !evaluation ? 'Routing: not evaluated' : evaluation.mode === 'local' ? 'Local routing' : 'LLM routing simulation';
 }
 
 export function badgeFor({ evaluation }) {
-  const result = evaluation ? `${routingLabel(evaluation)}: ${Math.round(evaluation.accuracy * 100)}%` : routingLabel(evaluation);
+  const result = evaluation ? `${routingLabel(evaluation)}: ${percent(evaluation.accuracy).replace('.0%', '%')}` : routingLabel(evaluation);
   const label = encodeURIComponent(result);
   const image = `https://img.shields.io/badge/skill--trigger-${label}-${evaluation ? '0969da' : '6e7781'}`;
   return `[![skill-trigger](${image})](${repository})`;
@@ -27,7 +32,7 @@ function skillRows({ skills, evaluation }) {
     const row = stats.get(skill.name);
     const lint = skill.errors.length ? 'error' : skill.warnings.some(f => !isBoundaryAdvisory(f)) ? 'warn' : 'pass';
     return [oneLine(skill.name), lint, String(skill.alwaysOnTokens), String(skill.bodyTokens), skill.grade,
-      row ? percent(row.recall) : '-', row ? percent(row.fpr) : '-'];
+      row ? percent(row.recall, row.tp + row.fn) : '-', row ? percent(row.fpr, evaluation.total - row.tp - row.fn) : '-'];
   });
 }
 
@@ -43,9 +48,9 @@ function discoveryParts({ discovery }, showReasons = true) {
 }
 
 function metrics(evaluation) {
-  const { passed, total, accuracy, precision, recall, f1, fpr } = evaluation;
-  return [`Accuracy: ${passed}/${total} (${percent(accuracy)})`, `Precision: ${percent(precision)}`,
-    `Recall: ${percent(recall)}`, `F1: ${percent(f1)}`, `FPR: ${percent(fpr)}`];
+  const { passed, total, accuracy, precision, recall, f1, fpr, tp, fp, fn, negative } = evaluation;
+  return [`Accuracy: ${passed}/${total} (${percent(accuracy)})`, `Precision: ${percent(precision, tp + fp)}`,
+    `Recall: ${percent(recall, tp + fn)}`, `F1: ${percent(f1, 2 * tp + fp + fn)}`, `FPR: ${percent(fpr, negative.total)}`];
 }
 
 function diagnostics(report, root) {
@@ -91,16 +96,10 @@ function diagnostics(report, root) {
   return issues.map(oneLine);
 }
 
-function suggestion({ expectedSkill, actualSkill, reason, blockedBy }) {
+function fallbackSuggestion({ expectedSkill, actualSkill, blockedBy }) {
   if (blockedBy) return `${expectedSkill} is not in the routing catalog. Resolve ${blockedBy} first.`;
   if (expectedSkill === 'NONE') return `Add a "Not for ..." clause to ${actualSkill} for this request.`;
-  if (actualSkill === 'NONE') {
-    if (reason.startsWith('Sparse match for ') || reason.startsWith('Weak evidence for ')) return reason + ' Specify the intended operation or product.';
-    if (reason.startsWith('Cannot distinguish ')) return reason + ' Specify a distinguishing task or invoke a skill explicitly.';
-    return reason.includes('exclusion applied')
-      ? `Narrow the exclusion in ${expectedSkill} so it allows this task.`
-      : `Add this prompt's task and keywords to the description of ${expectedSkill}.`;
-  }
+  if (actualSkill === 'NONE') return `Add this prompt's task and keywords to the description of ${expectedSkill}.`;
   return `Name this task in ${expectedSkill} and explicitly exclude it from ${actualSkill}.`;
 }
 
@@ -232,7 +231,7 @@ function terminal(report, root) {
         const tags = [c.explanation.code, ...c.explanation.signals].map(tag => `[${tag}]`).join(' ');
         lines.push(`    ${tags}`, ...explanationLines(c).map(line => `      ${oneLine(line)}`));
       } else {
-        lines.push(`    Fix: ${oneLine(suggestion(c))}`);
+        lines.push(`    Fix: ${oneLine(c.suggestion ?? fallbackSuggestion(c))}`);
       }
     }
   }
@@ -266,7 +265,7 @@ function markdownDetails(report, root) {
     parts.push('### Collision matrix', markdownTable(['Case', 'Expected', 'Actual', 'Prompt'],
       collisions.map(c => [c.id, c.expectedSkill, c.actualSkill, c.prompt])));
     parts.push(markdownTable(['Skill', 'TP', 'FP', 'FN', 'Precision', 'Recall'],
-      report.evaluation.perSkill.map(s => [s.name, s.tp, s.fp, s.fn, percent(s.precision), percent(s.recall)])));
+      report.evaluation.perSkill.map(s => [s.name, s.tp, s.fp, s.fn, percent(s.precision, s.tp + s.fp), percent(s.recall, s.tp + s.fn)])));
     for (const c of collisions) {
       if (!c.explanation) continue;
       const tags = [c.explanation.code, ...c.explanation.signals].map(tag => `\`${tag}\``).join(' · ');

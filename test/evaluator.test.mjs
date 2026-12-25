@@ -66,6 +66,14 @@ test('rejects ambiguous or inconsistent target sets before routing', async () =>
   }
 });
 
+test('a legacy shouldTrigger label cannot contradict an explicit target', () => {
+  const names = new Set(['lint', 'notes']);
+  const sample = { prompt: 'Run lint.', skill: 'lint', shouldTrigger: false };
+  for (const target of [{ expectedSkill: 'lint' }, { expectedSkills: ['lint'] }]) {
+    assert.throws(() => normalizeCases([{ ...sample, ...target }], names), /cases\[0\]\.shouldTrigger/);
+  }
+});
+
 test('rejects malformed cases before starting any requests', async () => {
   const sample = { id: 'valid', prompt: 'Run lint.', expectedSkill: 'lint' };
   for (const bad of [null, {}, { ...sample, id: 'valid' }, { ...sample, id: 'bad', type: 'negative' },

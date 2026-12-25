@@ -47,6 +47,25 @@ test('filters and deduplicates both reference links and inline links', () => {
   assert.deepEqual(links, ['docs/quick start.md', './scripts/demo(v1).js']);
 });
 
+test('ignores links inside HTML comments while preserving visible links and their source lines', t => {
+  const body = [
+    '[A](a.md) <!-- [Old](old.md) --> [B](b.md) <!-- ![Pic](old.png) -->',
+    '<!-- [C](c.md)',
+    '[hidden]: hidden.md',
+    '```md',
+    '--> [C](c.md)',
+    'Show `<!--` then [D](d.md)',
+    '```html',
+    '<!-- [Example](example.md)',
+    '```',
+    '[E](e.md)',
+  ].join('\n');
+  const root = fixtures(t, { docs: `---\nname: docs\ndescription: Read docs\n---\n${body}` });
+  const [skill] = discoverSkills(root);
+  assert.deepEqual([...skill.locations.links], [['a.md', 5], ['b.md', 5], ['c.md', 9], ['d.md', 10], ['e.md', 14]]);
+  assert.equal(skill.body, body);
+});
+
 test('parses nested metadata, escaped quotes, colons and hashes without losing sibling fields', () => {
   const result = parseFrontmatter(`---
 name: 'report'

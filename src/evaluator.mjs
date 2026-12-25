@@ -91,7 +91,7 @@ function explainFailure({ expectedSkill, actualSkill, prompt, blockedBy, reason 
   else if (selected) code = 'WRONG_SKILL';
   else if (top?.ambiguity || top?.unmatchedTask === 'multiple deliverables') code = 'ABSTAINED';
   else if (!expected) code = 'NO_MATCH';
-  else code = suppressed ? 'EXCLUDED' : 'BELOW_THRESHOLD';
+  else code = expectedStatus;
 
   // Signals can coexist. Neither a script difference nor a near tie changes the decision.
   const signals = [];
@@ -134,7 +134,7 @@ function explainFailure({ expectedSkill, actualSkill, prompt, blockedBy, reason 
   } else if (top?.unmatchedTask === 'multiple deliverables') {
     suggestion = 'Identify one primary deliverable or split the request into separate cases.';
   } else if (top?.ambiguity === 'tie') {
-    suggestion = 'The leading candidates tied. Specify a distinguishing task, product or language, or invoke the intended skill explicitly.';
+    suggestion = reason + ' Specify a distinguishing task, product or language, or invoke the intended skill explicitly.';
   } else if (top?.ambiguity === 'single term' || top?.ambiguity === 'weak lead') {
     suggestion = 'The runner-up matched more distinct task terms. Check the intended operation and add a distinguishing cue.';
   } else if (top?.ambiguity) {
@@ -243,8 +243,10 @@ export async function evaluateCatalog({ names, catalog, blockedByName, discovery
   if (options.explain && mode !== 'local') throw new Error('--explain requires --mode local.');
   const llm = mode === 'llm' ? createLLMRouter(catalog, options) : null;
   if (!samples.length) return null;
-  const { route, ...settings } = llm ?? createLocalRouter(catalog, options);
-  const descriptions = options.explain ? new Map(catalog.map(s => [s.name, s.description])) : null;
+  // The short terminal advice uses the same evidence as --explain.
+  const diagnose = options.explain || (mode === 'local' && options.format === 'terminal');
+  const { route, ...settings } = llm ?? createLocalRouter(catalog, { threshold: options.threshold, explain: diagnose });
+  const descriptions = diagnose ? new Map(catalog.map(s => [s.name, s.description])) : null;
   const explanations = new Map();
   const audit = { duplicateRows: 0, conflictingPrompts: 0, commands: 0, remaining: 0, passed: 0 };
   // Retain only the compact failure details, never a batch of full rankings.
@@ -254,19 +256,20 @@ export async function evaluateCatalog({ names, catalog, blockedByName, discovery
       Object.assign(sample, decision, { passed });
       if (descriptions && !passed) {
         const failure = { ...sample, actualSkill: decision.selectedSkill, blockedBy: blockedByName.get(sample.expectedSkill) };
-        explanations.set(sample.id, explainFailure(failure, candidates, settings.threshold, descriptions));
+        const explanation = explainFailure(failure, candidates, settings.threshold, descriptions);
+        explanations.set(sample.id, options.explain ? { explanation } : { suggestion: explanation.suggestion });
       }
     }
-    if (descriptions) auditPrompt(audit, group, candidates[0]?.invocationBonus);
+    if (options.explain) auditPrompt(audit, group, candidates[0]?.invocationBonus);
   });
   const summary = summarize(samples, names);
-  if (descriptions) summary.positiveAudit = audit;
+  if (options.explain) summary.positiveAudit = audit;
   for (const failure of summary.collisions) {
     const { expectedSkill } = failure;
     if (expectedSkill !== 'NONE' && blockedByName.has(expectedSkill)) {
       failure.blockedBy = blockedByName.get(expectedSkill);
     }
-    if (descriptions) failure.explanation = explanations.get(failure.id);
+    if (diagnose) Object.assign(failure, explanations.get(failure.id));
   }
   return { mode, ...settings, ...summary, cases: samples };
 }

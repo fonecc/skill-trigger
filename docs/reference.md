@@ -15,11 +15,11 @@ Use `npx @fonecc/skill-trigger --help` for the options available in your install
 | `description-length` | 1–1,024 characters. Warn below 60. |
 | `description-trigger-clarity` | Warn if the task or trigger is unclear. |
 | `description-negative-boundary` | Summary advisory when no explicit exclusion wording is detected. This alone does not fail strict mode. |
-| `broken-relative-links` | Local links and images must resolve. |
+| `broken-relative-links` | Local links and images must resolve. Links in HTML comments are ignored. |
 | `body-length` | Warn at 500 lines or more. |
 | `duplicate-name` | Each skill name must be unique. |
 
-The frontmatter parser handles a subset of YAML, including nested mappings, block lists (including mapping items), single-line lists of scalars, quoted strings, plain text folded across indented lines, and `|`/`>` blocks. `name` and `description` still require strings. Quote values containing `: ` or use a block for prose.
+The frontmatter parser handles a subset of YAML, including nested mappings, block lists (including mapping items), single-line lists of scalars, quoted strings, plain text folded across indented lines, and `|`/`>` blocks. `name` and `description` require strings. Quote numeric names such as `name: "123"` and literal text such as `"null"` or `"true"`. For descriptions starting with `- ` or containing `: `, quote the value or use a block.
 
 | Token grade | A | B | C | D |
 | --- | ---: | ---: | ---: | ---: |
@@ -30,7 +30,7 @@ The lower grade determines the token budget grade in `skills[].grade`. Text unde
 
 ## Cases and routers
 
-`init` writes two positive and two negative prompts per skill to `skills/evals/trigger-cases.json`. Replace the templates with real requests. Only `init --force` overwrites cases.
+`init` writes two positive and two negative prompts per skill to `skills/evals/trigger-cases.json`. Replace the templates with real requests before interpreting scores. For multiple skills, fill the numbered negative placeholders with tasks outside the entire catalog. A task excluded by one skill may belong to another. Only `init --force` overwrites cases.
 
 Each prompt selects one skill or none. Use a JSON array or wrap it in `{"cases": [...]}`. `null` and `"NONE"` mean no skill should fire.
 
@@ -41,7 +41,7 @@ Each prompt selects one skill or none. Use a JSON array or wrap it in `{"cases":
 ]
 ```
 
-`expectedSkills` also accepts `[]` for no match or `["code-review"]` for a single target. `shouldActivate` refers only to the named `skill`, so `false` can still mean another skill should fire.
+`expectedSkills` also accepts `[]` for no match or `["code-review"]` for a single target. `shouldActivate` refers only to the named `skill`, so `false` can still mean another skill should fire. With either target format, a supplied `shouldActivate` or legacy `shouldTrigger` must agree with the target. A conflict exits with code 2 before routing.
 
 To reuse [Agent Skills trigger queries](https://agentskills.io/skill-creation/optimizing-descriptions) such as `[{"query":"Review this patch for missing tests.","should_trigger":true}]`, run `npx @fonecc/skill-trigger ./skills/code-review --eval eval_queries.json`. The file path is relative to the scanned directory. This format requires exactly one discovered `SKILL.md`, so `false` unambiguously means `NONE`. For a catalog, use `prompt` and `expectedSkill`.
 
@@ -54,7 +54,7 @@ Choose `--mode local` (default) or `--mode llm`. Both evaluate one selection per
 
 Accuracy counts exact decisions, including correct abstentions. Precision counts correct selections among all selections. Recall counts correct selections among positive cases. Overall FPR counts selections among negative requests. Selecting B when A was expected fails one case and contributes both a false positive and a false negative. Returning `NONE` on that same request still fails the case.
 
-A skill’s FPR includes requests intended for other skills in its denominator. Check sample counts first. Precision, recall and FPR show zero with an empty denominator. Without cases the CLI skips routing.
+A skill’s FPR includes requests intended for other skills in its denominator. Check sample counts first. With a zero denominator, precision, recall, F1 and FPR display as `—` in terminal and Markdown reports. Their JSON values remain numeric zeros. A badge shows 100% only when every case passes. Without cases the CLI skips routing.
 
 `--explain` adds `evaluation.positiveAudit`. It counts repeated positive rows, exact prompts with conflicting labels and recognized commands separately. The remaining count can still include templates or paraphrases. The original metrics keep every row. For each failed positive, `explanation.expectedStatus` shows whether the target was unavailable, skipped by a command, unmatched, excluded, below cutoff, outranked or declined. See the [independent positive tests and paired results](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/positives.md).
 
@@ -66,7 +66,7 @@ npx @fonecc/skill-trigger ./skills --explain
 
 Use one **primary skill** or `NONE` per case. For a cross-format request, label the primary task explicitly. In “Read the PDF, then create a PowerPoint deck”, the deck is the deliverable. In “Extract tables from the PDF into CSV”, extraction is the operation. For coequal deliverables, split the cases or expect `NONE`. `--explain` shows the two highest-ranked candidates and the expected skill even if it ranked lower or didn't match. Check the matching words, name and phrase bonuses, coverage discount, exclusion penalty and cutoff before changing a description. The explanation applies only to the local simulation.
 
-Failures are classified as `FALSE_TRIGGER` (expected none), `WRONG_SKILL` (another skill selected), or, if nothing was selected, `NO_MATCH`, `BELOW_THRESHOLD`, `EXCLUDED` or `ABSTAINED` (weak evidence, competing candidates or coequal outputs). Terminal and Markdown reports include suggestions. JSON puts the details in `evaluation.collisions[].explanation`. The `penalty` is the fraction deducted and `expectedRank` is null for an unranked target or `NONE`. Reports written to a README never include the explanations. The flag requires a local check. It is unavailable with `init` or `--mode llm`.
+Failures are classified as `FALSE_TRIGGER` (expected none), `WRONG_SKILL` (another skill selected), or, if nothing was selected, `NO_MATCH`, `BELOW_THRESHOLD`, `EXCLUDED` or `ABSTAINED` (weak evidence, competing candidates or coequal outputs). An abstention can occur even when the expected runner-up qualifies, for instance if the user declined the leader. The brief terminal suggestion uses the same evidence as `--explain`. JSON puts the details in `evaluation.collisions[].explanation`. The `penalty` is the fraction deducted and `expectedRank` is null for an unranked target or `NONE`. Reports written to a README never include the explanations. The flag requires a local check. It is unavailable with `init` or `--mode llm`.
 
 `evaluation.collisions[].blockedBy` identifies a known but ineligible target, even if another skill won. It still counts as a failed case. An unknown label is a case-file error. `--explain` keeps the failure code and can include several signals in `explanation.signals`.
 
@@ -142,4 +142,4 @@ For a pull request check, run this step in a job with the repo checked out and N
 
 ## Optional Claude Code plugin
 
-From the repository checkout, run `claude --plugin-dir "$PWD"` with a Claude Code build that supports function hooks (validated on 2.1.330) and Node.js 20+ on PATH. Successful Claude Code `Edit` and `Write` calls on `SKILL.md` run the bundled single-file linter and show a brief notification if it finds an issue. Clean edits stay quiet. The hook starts a local Node.js process and reads the edited file and checks its relative link targets. It does not install packages, call a model, or block edits. Shell and external editor changes are not watched. For cross-skill checks, token budgets and routing use the CLI.
+From the repository checkout, run `claude --plugin-dir "$PWD"` with a Claude Code build that supports function hooks (validated on 2.1.330) and Node.js 20+ on PATH. Successful Claude Code `Edit` and `Write` calls on `SKILL.md` run the bundled single-file linter. One notification shows the first error or, if there are no errors, the first warning, along with the total count. Clean edits stay quiet. The hook starts a local Node.js process and reads the edited file and checks its relative link targets. It does not install packages, call a model, or block edits. Shell and external editor changes are not watched. For cross-skill checks, token budgets and routing use the CLI.

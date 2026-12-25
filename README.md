@@ -5,7 +5,7 @@
 [![node](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/fonecc/skill-trigger/blob/main/LICENSE)
 
-[中文](https://github.com/fonecc/skill-trigger/blob/main/README.zh-CN.md) · [Reference](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.md) · [Benchmarks](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/README.md) · [v0.3.0 Release notes](https://github.com/fonecc/skill-trigger/blob/main/docs/v0.3.0.md)
+[中文](https://github.com/fonecc/skill-trigger/blob/main/README.zh-CN.md) · [Reference](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.md) · [Benchmarks](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/README.md) · [v0.3.1 Release notes](https://github.com/fonecc/skill-trigger/blob/main/docs/v0.3.1.md)
 
 Check `SKILL.md` files, estimate context costs and find descriptions that compete for the same requests. Works with `SKILL.md` catalogs for Claude Code, Cursor, Codex, and Antigravity. Bring your own prompts to see which skill the local simulator selects and why a case failed.
 

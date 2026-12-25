@@ -65,10 +65,33 @@ test('frontmatter-valid reports parse errors at their source and requires both s
   }
 });
 
+test('frontmatter-valid rejects list markers and reserved prefixes after the description key', t => {
+  const root = project(t);
+  for (const prefix of ['- ', '? ', '@', '`', '%']) {
+    const bad = skillAt(root, { description: prefix + validDescription });
+    const errors = rule(bad, 'frontmatter-valid');
+    assert.deepEqual(errors.map(f => [f.severity, f.line]), [['error', 3]], prefix);
+    assert.match(errors[0].message, /description.*[Qq]uote/);
+  }
+});
+
+test('frontmatter-valid requires string values even for plain YAML scalars and flow mappings', t => {
+  const root = project(t);
+  for (const value of ['null # missing', '~', '{}', 'false', 'TRUE', '0', '-1.25', '2e3', '0xFF']) {
+    for (const [key, line] of [['name', 2], ['description', 3]]) {
+      const errors = rule(skillAt(root, { [key]: value }), 'frontmatter-valid');
+      assert.deepEqual(errors.map(f => [f.severity, f.line]), [['error', line]], `${key}: ${value}`);
+    }
+  }
+  for (const description of ['"null"', "'{}'", '"- Use for patches"', '|-\n  true', '>-\n  123', 'null\n  pointer checks', '-1 is a number', '?query=1']) {
+    assert.deepEqual(rule(skillAt(root, { description }), 'frontmatter-valid'), [], description);
+  }
+});
+
 test('name-format accepts lowercase slugs of 1-64 characters and requires an exact directory match', t => {
   const root = project(t);
   for (const dir of ['a', '0', 'review-v2', 'a'.repeat(64)]) {
-    assert.deepEqual(lintSkill(skillAt(root, { dir })), [], dir);
+    assert.deepEqual(lintSkill(skillAt(root, { dir, name: dir === '0' ? '"0"' : dir })), [], dir);
   }
   for (const dir of ['a'.repeat(65), 'Capital', 'two_words', 'two--words', '-lead', 'tail-', han]) {
     const [finding] = rule(skillAt(root, { dir }), 'name-format');

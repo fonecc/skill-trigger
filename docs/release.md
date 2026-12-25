@@ -27,7 +27,7 @@ Stop tuning when the checks pass and limitations are documented. Reopen a rule f
 
 ## Before distribution
 
-- Review changes since 0.2.1, especially `--baseline`, `--explain`, and how strict comparisons treat lost passes. The [reference](reference.md) describes the input and output contracts.
+- Compare the [v0.3.1 fixes](v0.3.1.md) with 0.3.0 on identical valid inputs. Check each selection and score as well as the JSON fields. The [reference](reference.md) describes the input and output contracts.
 - Set the intended new version in both [package.json](../package.json) and the [plugin manifest](../.claude-plugin/plugin.json). A matching pair alone does not establish that a version is unpublished.
 - Run the checks on the exact revision intended for release. Review the file list from `npm pack --dry-run`. Keep local reports containing prompts and skill contents out of the package and release notes.
 

@@ -15,11 +15,11 @@
 | `description-length` | 1–1,024 个字符，1–59 个字符时警告。 |
 | `description-trigger-clarity` | 任务或触发条件不清晰时警告。 |
 | `description-negative-boundary` | 汇总未检测到显式排除措辞的 Skill，不阻断严格模式。 |
-| `broken-relative-links` | 相对链接和图片的目标必须存在。 |
+| `broken-relative-links` | 相对链接和图片的目标必须存在。忽略 HTML 注释中的链接。 |
 | `body-length` | 正文达到 500 行时提示拆分。 |
 | `duplicate-name` | Skill 名称不得重复。 |
 
-前置元数据解析器支持 YAML 的一部分语法，包括嵌套映射、分行列表（包括映射项）、单行标量列表、引号字符串、缩进换行的普通文本和 `|`/`>` 块。`name` 和 `description` 仍须为字符串。值含 `: ` 时可使用引号或块文本。
+前置元数据解析器支持 YAML 的一部分语法，包括嵌套映射、分行列表（包括映射项）、单行标量列表、引号字符串、缩进换行的普通文本和 `|`/`>` 块。`name` 和 `description` 须为字符串。纯数字名称需写成 `name: "123"`，字面文本 `"null"`、`"true"` 等也需加引号。描述以 `- ` 开头或含 `: ` 时可使用引号或块文本。
 
 | Token 等级 | A | B | C | D |
 | --- | ---: | ---: | ---: | ---: |
@@ -30,7 +30,7 @@
 
 ## 用例和路由
 
-`init` 为每个 Skill 生成两条正样本和两条负样本，写入 `skills/evals/trigger-cases.json`。请把模板换成真实请求。只有 `init --force` 会覆盖已有用例。
+`init` 为每个 Skill 生成两条正样本和两条负样本，写入 `skills/evals/trigger-cases.json`。请把模板换成真实请求后再解读成绩。多个 Skill 共存时，负样本使用带编号的占位符，请填入整个目录都不应处理的请求。一个 Skill 排除的任务可能恰好由另一个 Skill 处理。只有 `init --force` 会覆盖已有用例。
 
 每条请求只能选中一个 Skill，也可以一个都不选。文件支持 JSON 数组或 `{"cases": [...]}` 包装格式。`null` 和 `"NONE"` 均表示不应触发任何 Skill。
 
@@ -41,7 +41,7 @@
 ]
 ```
 
-使用 `expectedSkills` 数组时，`[]` 表示不触发，`["code-review"]` 表示触发指定的一个 Skill。`shouldActivate` 只针对 `skill` 字段指定的对象，设为 `false` 时仍可要求触发另一个 Skill。
+使用 `expectedSkills` 数组时，`[]` 表示不触发，`["code-review"]` 表示触发指定的一个 Skill。`shouldActivate` 只针对 `skill` 字段指定的对象，设为 `false` 时仍可要求触发另一个 Skill。无论使用 `expectedSkill` 还是 `expectedSkills`，同时提供的 `shouldActivate` 或旧版 `shouldTrigger` 都必须与预期一致。冲突时在路由前退出，退出码为 2。
 
 已有 [Agent Skills 格式的触发用例](https://agentskills.io/skill-creation/optimizing-descriptions)（如 `[{"query":"Review this patch for missing tests.","should_trigger":true}]`）时，可直接运行 `npx @fonecc/skill-trigger ./skills/code-review --eval eval_queries.json`。用例路径相对于扫描目录。该格式要求目录内仅有一个 `SKILL.md`，此时 `false` 对应 `NONE`。联合测试多个 Skill 时，请用 `prompt` 和 `expectedSkill` 明确指定预期结果。
 
@@ -54,7 +54,7 @@
 
 准确率统计全部判断中正确的比例，包含正确放弃。精确率统计所有选中结果中选对的比例。召回率统计所有正样本中选对的比例。整体误触发率（FPR）统计所有负样本中触发了 Skill 的比例。期望 A 却选中 B 只算一条失败，同时产生一次误选和一次漏选。改为返回 `NONE` 仍算失败。
 
-单个 Skill 的 FPR 分母还包括期望其他 Skill 的请求。先看样本量。精确率、召回率或 FPR 的分母为零时相应指标显示为零。没有用例时跳过路由评测。
+单个 Skill 的 FPR 分母还包括期望其他 Skill 的请求。先看样本量。精确率、召回率、F1 或 FPR 的分母为零时，终端和 Markdown 报告用 `—` 表示该项无法计算，JSON 仍保留数值 0。只有全部用例通过时，徽章才显示 100%。没有用例时跳过路由评测。
 
 `--explain` 新增 `evaluation.positiveAudit`，单列重复正样本、原文相同但标签冲突的请求，以及路由识别出的显式命令。剩余样本仍可能包含模板或改写，原始指标保留所有用例。失败正样本的 `explanation.expectedStatus` 会区分目标不可用、因命令跳过、没有匹配、被排除、未达阈值、排名落后和主动放弃。详见[独立正样本与跨版本对比](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/positives.md)。
 
@@ -66,7 +66,7 @@ npx @fonecc/skill-trigger ./skills --explain
 
 每条用例评测一个**主要 Skill** 或 `NONE`，不模拟完整的多步执行。对于跨格式任务，先确定希望哪个 Skill 主导。`--explain` 展示排名前两位的候选，以及期望 Skill 的排名和得分，即使它排在更后面或未匹配。先看命中词、名称和短语奖励、覆盖率折扣、排除惩罚及阈值，再决定是否修改描述。它解释的是本地模拟结果，不是客户端内部的路由决策。
 
-失败分为 `FALSE_TRIGGER`（预期不触发）、`WRONG_SKILL`（选错 Skill），以及未选中任何 Skill 时的 `NO_MATCH`（无匹配）、`BELOW_THRESHOLD`（低于阈值）、`EXCLUDED`（被排除条件抑制）或 `ABSTAINED`（依据不足、候选竞争或多个交付物无法区分主次）。终端和 Markdown 附带建议，JSON 详情在 `evaluation.collisions[].explanation` 中，`penalty` 表示实际扣分比例，期望目标未入榜或为 `NONE` 时 `expectedRank` 为 null。写回 README 的卡片不含解释。该选项仅用于本地检查，不支持 `init` 或 `--mode llm`。
+失败分为 `FALSE_TRIGGER`（预期不触发）、`WRONG_SKILL`（选错 Skill），以及未选中任何 Skill 时的 `NO_MATCH`（无匹配）、`BELOW_THRESHOLD`（低于阈值）、`EXCLUDED`（被排除条件抑制）或 `ABSTAINED`（依据不足、候选竞争或多个交付物无法区分主次）。用户明确拒绝第一名时，即使排在第二的期望目标达到阈值，也可能出现 `ABSTAINED`。简版终端与 `--explain` 使用同一套依据给出建议。JSON 详情在 `evaluation.collisions[].explanation` 中，`penalty` 表示实际扣分比例，期望目标未入榜或为 `NONE` 时 `expectedRank` 为 null。写回 README 的卡片不含解释。该选项仅用于本地检查，不支持 `init` 或 `--mode llm`。
 
 若期望 Skill 已发现但不能参与路由，`evaluation.collisions[].blockedBy` 会给出阻断原因，即使实际选中了其他 Skill。该用例仍计为失败。标签指向未发现的名称则属于用例配置错误。`--explain` 保留原有失败代码，并在 `explanation.signals` 中补充可同时出现的诊断提示。
 
@@ -142,4 +142,4 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 
 ## 可选的 Claude Code 插件
 
-在仓库根目录运行 `claude --plugin-dir "$PWD"`。需要支持函数钩子的 Claude Code（已在 2.1.330 验证），以及 PATH 中的 Node.js 20+。Claude Code 的 `Edit` 或 `Write` 成功修改 `SKILL.md` 后，插件会启动本地 Node.js 进程，检查该文件及其相对链接是否存在，有问题才弹出简短提示。不安装依赖、不调用模型、不阻断编辑，也不监听 shell 或外部编辑器的改动。跨 Skill 检查、Token 预算和路由评测仍使用 CLI。
+在仓库根目录运行 `claude --plugin-dir "$PWD"`。需要支持函数钩子的 Claude Code（已在 2.1.330 验证），以及 PATH 中的 Node.js 20+。Claude Code 的 `Edit` 或 `Write` 成功修改 `SKILL.md` 后，插件会启动本地 Node.js 进程，检查该文件及其相对链接是否存在。有问题时只提示首个错误和问题总数，没有错误时优先显示首个警告。正常编辑保持静默。不安装依赖、不调用模型、不阻断编辑，也不监听 shell 或外部编辑器的改动。跨 Skill 检查、Token 预算和路由评测仍使用 CLI。

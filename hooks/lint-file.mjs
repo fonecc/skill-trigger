@@ -8,7 +8,7 @@ const file = target && resolve(target);
 if (file && basename(file) === 'SKILL.md' && lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
   const findings = lintSkill(readSkill(file));
   if (findings.length) {
-    const { line, ruleId, message } = findings[0];
+    const { line, ruleId, message } = findings.find(f => f.severity === 'error') ?? findings[0];
     const detail = message.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 200);
     console.log(`skill-trigger: SKILL.md:${line ?? 1} [${ruleId}] ${detail} (${findings.length} finding(s))`);
   }
