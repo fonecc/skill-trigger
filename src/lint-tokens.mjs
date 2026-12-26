@@ -1,5 +1,5 @@
 import { isUtf8 } from 'node:buffer';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
@@ -67,6 +67,8 @@ const boundary = new RegExp(`(?<conditional>${condition}|${zhCondition.source})|
 const trigger = /\b(?:when(?:ever)?|if|for|trigger(?:s|ed|ing)?|use(?: this skill)? to)\b[\s:]+\S/i;
 const action = /\b(?:use|(?:analy[sz]e|build|check|convert|create|debug|detect|draft|extract|fix|format|generate|parse|run|summarize|test|update|validate|write)s?|[a-z]{3,}ing)\b/i;
 const directTask = /\b(?:audit(?:s|ing)?|review(?:s|ing)?|migrat(?:e|es|ing))\s+[\p{L}\p{N}]/iu;
+// Require an object after a leading verb or verb list such as "Read, edit, and comment on ...".
+const leadingTask = /^(?:create|update|read|edit|draft|generate|write)(?:(?:, [a-z]+)*,? (?:and|or) [a-z]+)? (?!and\b|or\b)[\p{L}\p{N}]/iu;
 // Chinese trigger phrases and task verbs do not require word boundaries.
 const chineseIntent = /\u{5f53}.+\u{65f6}|\u{7528}\u{4e8e}|\u{89e6}\u{53d1}|\u{5ba1}[\u{67e5}\u{8ba1}]|\u{8fc1}\u{79fb}/u;
 
@@ -93,8 +95,9 @@ export function splitTriggerText(description) {
   return { positive: positive.join(' '), exclusions, conditions };
 }
 
-function hasTriggerIntent(positive) {
-  return directTask.test(positive) || chineseIntent.test(positive) || (trigger.test(positive) && action.test(positive));
+function hasTriggerIntent(positive, description) {
+  return directTask.test(positive) || leadingTask.test(description.trimStart()) || chineseIntent.test(positive) ||
+    (trigger.test(positive) && action.test(positive));
 }
 
 function linkExists(dir, href) {
@@ -133,9 +136,9 @@ export function lintSkill(skill, { multiSkill = false, duplicate = false } = {})
   }
   if (typeof name === 'string' && name.trim()) {
     if (name.length > 64 || !validName.test(name)) {
-      report('name-format', 'error', 'Use 1-64 lowercase letters (a-z) or digits with single hyphens between words.', nameLine);
+      report('name-format', 'error', 'Excluded from local routing. Use 1-64 characters with lowercase letters (a-z), digits and single hyphens between words.', nameLine);
     } else if (name !== dirName) {
-      report('name-format', 'error', `Expected name "${dirName}" to match the parent directory.`, nameLine);
+      report('name-format', 'error', `Excluded from local routing. Skill name "${name}" must match the parent directory "${dirName}".`, nameLine);
     }
     if (duplicate) report('duplicate-name', 'error', `Duplicate skill name "${name}".`, nameLine);
   }
@@ -148,7 +151,7 @@ export function lintSkill(skill, { multiSkill = false, duplicate = false } = {})
     } else if (length < 60) {
       report('description-length', 'warn', `Description has ${length} characters. Aim for at least 60.`, descriptionLine);
     }
-    if (!hasTriggerIntent(positive)) {
+    if (!hasTriggerIntent(positive, description)) {
       report('description-trigger-clarity', 'warn', 'Describe the task and when to trigger it. Try "Use when the user asks to ...".', descriptionLine);
     }
     if (multiSkill && !exclusions.length && !conditions.length) {
@@ -156,8 +159,10 @@ export function lintSkill(skill, { multiSkill = false, duplicate = false } = {})
     }
   }
 
+  // Resolve the installation directory before join() folds any parent segments.
+  const linkBase = skill.markdownLinks.length && realpathSync.native(dirname(skill.filePath));
   for (const href of skill.markdownLinks) {
-    if (!linkExists(dirname(skill.filePath), href)) {
+    if (!linkExists(linkBase, href)) {
       report('broken-relative-links', 'error', `Relative target not found: ${href}`, locations?.links.get(href));
     }
   }

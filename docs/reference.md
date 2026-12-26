@@ -11,15 +11,19 @@ Use `npx @fonecc/skill-trigger --help` for the options available in your install
 | Rule | Check |
 | --- | --- |
 | `frontmatter-valid` | Valid frontmatter with nonempty `name` and `description`. Quote values containing `: `. |
-| `name-format` | Match the parent folder. Use 1-64 lowercase ASCII letters or digits with single hyphens. |
+| `name-format` | Match the parent folder. Use 1–64 lowercase ASCII letters or digits with single hyphens. A violation excludes the skill from simulation. A client may use a different naming convention. |
 | `description-length` | 1–1,024 characters. Warn below 60. |
-| `description-trigger-clarity` | Warn if the task or trigger is unclear. |
+| `description-trigger-clarity` | Warn if the task or trigger is unclear. A direct instruction such as “Create or update a Codex skill” can identify the task. |
 | `description-negative-boundary` | Summary advisory when no explicit exclusion wording is detected. This alone does not fail strict mode. |
 | `broken-relative-links` | Local links and images must resolve. Links in HTML comments are ignored. |
 | `body-length` | Warn at 500 lines or more. |
 | `duplicate-name` | Each skill name must be unique. |
 
+**Linked skills.** A directory symlink in the catalog can point outside the scan root. Discovery checks the target's own regular `SKILL.md` without searching its subdirectories for more skills. It skips symlinks inside skills. A real file counts once per scan. Its direct path takes priority, then a link matching the declared name. The report shows the entry path. Relative Markdown links resolve from the installed directory. Unresolvable catalog links produce a warning on stderr and fail `--strict`.
+
 The frontmatter parser handles a subset of YAML, including nested mappings, block lists (including mapping items), single-line lists of scalars, quoted strings, plain text folded across indented lines, and `|`/`>` blocks. `name` and `description` require strings. Quote numeric names such as `name: "123"` and literal text such as `"null"` or `"true"`. For descriptions starting with `- ` or containing `: `, quote the value or use a block.
+
+Top-level `metadata` also accepts flat mappings such as `metadata: { "tags": "video, launch" }`. Entries can span several indented lines and the final comma is optional. Use block mappings for nested values. Compact JSON previously reported as text, such as `metadata: {"tags":"video"}`, keeps its string representation.
 
 | Token grade | A | B | C | D |
 | --- | ---: | ---: | ---: | ---: |

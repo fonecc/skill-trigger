@@ -90,6 +90,43 @@ description: "Generate report: \\"Weekly\\" #1" # ignored: yes
   });
 });
 
+test('parses single-line and multiline metadata mappings without splitting quoted values', () => {
+  for (const [snippet, expected] of [
+    ['{ "tags": "orchestrator, pipeline" } # note', { tags: 'orchestrator, pipeline' }],
+    ['\n  {\n    "tags": "video, launch",\n  }', { tags: 'video, launch' }],
+    ['{\n  tags: video # category\n}', { tags: 'video' }],
+    [`{owner: 'O''Neil', version: 1.0, # release
+  "note":"a: b #1 }", url: https://example.org/#intro,
+}`, { owner: "O'Neil", version: '1.0', note: 'a: b #1 }', url: 'https://example.org/#intro' }],
+    ['{\n}', {}],
+  ]) {
+    const { errors, frontmatter, locations } = parseFrontmatter(`---\nname: video\nmetadata: ${snippet}\ndescription: Create a video\n---`);
+    assert.deepEqual(errors, [], snippet);
+    assert.deepEqual(frontmatter, { name: 'video', metadata: expected, description: 'Create a video' });
+    assert.equal(locations.fields.description, 3 + snippet.split('\n').length);
+  }
+});
+
+test('rejects malformed metadata mappings without consuming the next field', () => {
+  for (const [snippet, code, line] of [
+    ['{tags: one,\n  "tags": two}', 'DUPLICATE_KEY', 3],
+    ['{"tags":"one","tags":"two"}', 'DUPLICATE_KEY', 2],
+    ['{tags: one,\n  tags: two,\n  }', 'DUPLICATE_KEY', 3],
+    ['{__proto__: forbidden}', 'INVALID_FIELD', 2],
+    ['{tags: one,,}', 'INVALID_MAPPING', 2],
+    ['{tags: - one}', 'INVALID_MAPPING', 2],
+    ['{tags: "one"#missing-space\n}', 'INVALID_MAPPING', 2],
+    ['{"tags":"unfinished}', 'INVALID_MAPPING', 2],
+    ['{tags: video} junk', 'INVALID_MAPPING', 2],
+    ['{tags: video,', 'INVALID_MAPPING', 2],
+    ['{tags: video other: text}', 'INVALID_MAPPING', 2],
+  ]) {
+    const { errors, frontmatter } = parseFrontmatter(`---\nmetadata: ${snippet}\nlicense: MIT\n---`);
+    assert.deepEqual(errors.map(e => [e.code, e.line]), [[code, line]], snippet);
+    assert.equal(frontmatter.license, 'MIT');
+  }
+});
+
 test('keeps nested block lists, quoted items and sibling mappings in Workspace-style metadata', () => {
   const { frontmatter, errors, locations, body } = parseFrontmatter(`---
 name: calendar-agenda
@@ -270,6 +307,37 @@ test('discovers nested and hidden skill directories while skipping build output,
   const found = discoverSkills(root);
   assert.deepEqual(found.map(s => s.filePath), dirs.map(dir => join(root, dir, 'SKILL.md')).sort());
   assert.deepEqual(discoverSkills(join(root, 'skills/lint')).map(s => s.name), ['lint']);
+});
+
+test('reads only a linked directory’s own SKILL.md and keeps the visible entry path', t => {
+  const root = fixtures(t, {
+    'store/bundle': '---\nname: review\ndescription: Review patches\n---',
+    'store/bundle/internal': 'This nested file must stay outside the catalog.',
+  });
+  const skills = join(root, 'skills');
+  mkdirSync(skills);
+  symlinkSync(join(root, 'store/bundle'), join(skills, 'review'), 'junction');
+  symlinkSync(join(root, 'store'), join(skills, 'whole-store'), 'junction');
+  symlinkSync(join(root, 'store/bundle/internal'), join(skills, 'node_modules'), 'junction');
+  const found = discoverSkills(skills);
+  assert.deepEqual(found.map(s => [s.name, s.dirName, s.filePath]), [
+    ['review', 'review', join(skills, 'review/SKILL.md')],
+  ]);
+});
+
+test('counts aliases once, preferring a direct file or a link matching the declared name', t => {
+  const root = fixtures(t, {
+    'store/review': '---\nname: review\ndescription: Review patches\n---',
+    'skills/write': '---\nname: write\ndescription: Write docs\n---',
+  });
+  const skills = join(root, 'skills');
+  symlinkSync(join(skills, 'write'), join(skills, 'a-write'), 'junction');
+  for (const alias of ['a-review', 'review']) {
+    symlinkSync(join(root, 'store/review'), join(skills, alias), 'junction');
+  }
+  assert.deepEqual(discoverSkills(skills).map(s => s.filePath), [
+    join(skills, 'review/SKILL.md'), join(skills, 'write/SKILL.md'),
+  ]);
 });
 
 test('handles empty files, empty frontmatter, CR line endings and delimiter whitespace', () => {

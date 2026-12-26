@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -100,6 +100,64 @@ test('check reports line numbers, audits remaining skills and skips missing defa
   assert.equal(report.totalAlwaysOnTokens, report.skills.reduce((n, s) => n + s.alwaysOnTokens, 0));
   assert.equal(report.totalEstimatedTokens, report.skills.reduce((n, s) => n + s.estimatedTokens, 0));
   assert.equal(report.evaluation, null);
+});
+
+test('a broken skill link warns on stderr and fails strict mode without corrupting JSON', t => {
+  const root = project(t);
+  addSkill(root, 'review', review);
+  symlinkSync(join(root, 'missing'), join(root, 'skills/stale'), 'junction');
+  const args = ['skills', '--format', 'json'];
+  const strict = run(root, ...args, '--strict');
+  assert.equal(strict.status, 1);
+  assert.match(strict.stderr, /[Ss]kipp.*stale.*ENOENT/);
+  const report = JSON.parse(strict.stdout);
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.skills.map(s => s.name), ['review']);
+  assert.equal(run(root, ...args).status, 0);
+});
+
+test('strict checks relative links from the installed skill while reporting its catalog path', t => {
+  const root = project(t);
+  addSkill(root, 'review', review);
+  const target = join(root, 'skills/review');
+  const file = join(target, 'SKILL.md');
+  writeFileSync(file, readFileSync(file, 'utf8') + '[Rules](../rules.md)\n');
+  writeFileSync(join(root, 'skills/rules.md'), '# Rules');
+  mkdirSync(join(root, 'catalog'));
+  symlinkSync(target, join(root, 'catalog/review'), 'junction');
+  const result = run(root, join(root, 'catalog'), '--strict', '--format', 'json');
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.skills[0].errors, []);
+  assert.equal(report.skills[0].filePath, join(root, 'catalog/review/SKILL.md'));
+  assert.equal(result.status, 0);
+});
+
+test('links in skill assets do not add candidates or fail strict discovery', t => {
+  const root = project(t);
+  addSkill(root, 'review', review);
+  const assets = join(root, 'skills/review/assets');
+  mkdirSync(assets);
+  symlinkSync(join(root, 'missing'), join(assets, 'old'), 'junction');
+  const other = project(t);
+  addSkill(other, 'external', review);
+  symlinkSync(join(other, 'skills/external'), join(assets, 'external'), 'junction');
+  const result = run(root, 'skills', '--strict', '--format', 'json');
+  assert.deepEqual(JSON.parse(result.stdout).skills.map(s => s.name), ['review']);
+  assert.equal(result.status, 0);
+});
+
+test('preserves previously accepted compact JSON metadata as text in reports', t => {
+  const root = project(t);
+  addSkill(root, 'review', review);
+  const file = join(root, 'skills/review/SKILL.md');
+  for (const value of ['{}', '{"tags":"patch"}', '{"tags":["frontend","ui"]}']) {
+    writeFileSync(file, `---\nname: review\ndescription: ${review}\nmetadata: ${value} # plugin\n---`);
+    const result = run(root, 'skills', '--strict', '--format', 'json');
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.skills[0].frontmatter.metadata, value);
+    assert.equal(report.discovery.eligible, 1);
+    assert.equal(result.status, 0);
+  }
 });
 
 test('reports eligibility before accuracy, counting one blocker per file without suppressing lint errors', t => {

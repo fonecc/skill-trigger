@@ -114,13 +114,18 @@ async function main() {
   const start = performance.now();
   const root = resolve(positionals[0] ?? '.');
   const file = resolve(root, values.eval ?? 'evals/trigger-cases.json');
-  const skills = discoverSkills(root);
+  let skippedLink = false;
+  const skills = discoverSkills(root, (path, code) => {
+    skippedLink = true;
+    console.error(`Warning: skipped link ${path} (${code}).`);
+  });
   if (command === 'init') {
     const result = initEvals(file, skills, values);
     return console.log(values.format === 'json' ? JSON.stringify(result) : `Created ${file} with ${result.caseCount} cases.`);
   }
 
   const report = await check(skills, readCases(file, values.eval === undefined), values);
+  if (values.strict && skippedLink) report.ok = false;
   if (values.baseline) {
     const baseline = JSON.parse(readFileSync(resolve(root, values.baseline), 'utf8').replace(/^\uFEFF/u, ''));
     report.comparison = compareReports(baseline, report);

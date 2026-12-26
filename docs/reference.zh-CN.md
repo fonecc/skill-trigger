@@ -11,15 +11,19 @@
 | 规则 | 检查内容 |
 | --- | --- |
 | `frontmatter-valid` | 前置元数据合法，`name` 和 `description` 非空。值含英文冒号加空格 `: ` 时需加引号。 |
-| `name-format` | 与父目录同名，1–64 个小写英文字母或数字，词间可用单个连字符。 |
+| `name-format` | 与父目录同名，1–64 个小写英文字母或数字，词间可用单个连字符。不符合时会被排除出模拟路由，实际客户端的命名要求可能不同。 |
 | `description-length` | 1–1,024 个字符，1–59 个字符时警告。 |
-| `description-trigger-clarity` | 任务或触发条件不清晰时警告。 |
+| `description-trigger-clarity` | 任务或触发条件不清晰时警告。直接说明操作和对象的描述也能表达任务，例如 “Create or update a Codex skill”。 |
 | `description-negative-boundary` | 汇总未检测到显式排除措辞的 Skill，不阻断严格模式。 |
 | `broken-relative-links` | 相对链接和图片的目标必须存在。忽略 HTML 注释中的链接。 |
 | `body-length` | 正文达到 500 行时提示拆分。 |
 | `duplicate-name` | Skill 名称不得重复。 |
 
+**目录软链接。** 目录入口可以指向扫描范围外的 Skill。发现阶段只读取目标目录直属的普通 `SKILL.md` 文件，不递归搜索目标下的其他 Skill，也不跟随 Skill 内部的软链接。每次扫描按真实路径去重，优先保留直接文件，其次选与声明名称一致的链接。报告显示入口路径，Markdown 相对链接按实际安装目录解析。无法解析的目录入口会在 stderr 中提示，并使 `--strict` 检查失败。
+
 前置元数据解析器支持 YAML 的一部分语法，包括嵌套映射、分行列表（包括映射项）、单行标量列表、引号字符串、缩进换行的普通文本和 `|`/`>` 块。`name` 和 `description` 须为字符串。纯数字名称需写成 `name: "123"`，字面文本 `"null"`、`"true"` 等也需加引号。描述以 `- ` 开头或含 `: ` 时可使用引号或块文本。
+
+顶层 `metadata` 也支持 `metadata: { "tags": "video, launch" }` 这样的扁平映射。键值对可以分行缩进，末项允许尾逗号。嵌套值建议使用缩进式映射。旧版报告中以字符串保留的紧凑 JSON（如 `metadata: {"tags":"video"}`）仍以字符串输出。
 
 | Token 等级 | A | B | C | D |
 | --- | ---: | ---: | ---: | ---: |

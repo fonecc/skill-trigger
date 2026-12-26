@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 const ignored = new Set(['node_modules', '.git', 'dist']);
@@ -70,6 +70,54 @@ function readInlineList(text) {
     else if (text[pos] !== ']') break;
   }
   throw new SyntaxError('Invalid inline list');
+}
+
+// Accept flat metadata mappings only. An unindented sibling ends recovery.
+function readMetadata(lines, start, end, first) {
+  const fields = {};
+  const key = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[\p{L}\p{N}_.\/-]+(?=\s*:\s))\s*:\s*/u;
+  const scalar = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s,\[\]{}'"#][^,\[\]{}]*)/;
+  const decode = value => /^["']/.test(value) ? readQuoted(value) : value;
+  let text = first.slice(1), last = start, needComma = false;
+  const anotherLine = () => last + 1 < end && /^(?:\s|#|}|$)/.test(lines[last + 1]);
+  function fail(code, message) {
+    const line = last + 1;
+    while (anotherLine() && !/}(?:[ \t]+#.*)?$/.test(lines[last])) last++;
+    return { last, error: { code, line, message } };
+  }
+  while (true) {
+    text = text.trimStart();
+    if (/^}(?:[ \t]+#.*)?$/.test(text)) return { last, fields };
+    if (!text || text.startsWith('#')) {
+      if (!anotherLine()) break;
+      text = lines[++last].trimEnd();
+      continue;
+    }
+    if (needComma) {
+      if (!text.startsWith(',')) break;
+      text = text.slice(1);
+      needComma = false;
+      continue;
+    }
+    const match = key.exec(text);
+    if (!match) break;
+    text = text.slice(match[0].length);
+    let value = scalar.exec(text)?.[0];
+    if (!value || text[value.length] === '#') break;
+    if (!/^["']/.test(value)) {
+      value = stripComment(value);
+      if (invalidPlainStart.test(value) || unquotedColon.test(value)) break;
+    }
+    try {
+      const name = decode(match[1]);
+      if (name === '__proto__') return fail('INVALID_FIELD', 'Invalid metadata key.');
+      if (Object.hasOwn(fields, name)) return fail('DUPLICATE_KEY', `Duplicate field: ${name}.`);
+      fields[name] = decode(value);
+    } catch { break; }
+    text = text.slice(value.length);
+    needComma = true;
+  }
+  return fail('INVALID_MAPPING', 'Expected a flat metadata mapping with scalar values.');
 }
 
 function readPlain(lines, start, end, parentIndent, first) {
@@ -180,6 +228,23 @@ export function parseFrontmatter(source) {
       i = next;
     }
 
+    if (fields === frontmatter && key === 'metadata' && scalar.startsWith('{')) {
+      const mapping = readMetadata(lines, i, end, scalar);
+      // Older reports preserved compact JSON as text, including nested objects.
+      const literal = stripComment(scalar);
+      if (!unquotedColon.test(literal) && literal.endsWith('}') &&
+          (!mapping.error || mapping.error.code === 'INVALID_MAPPING')) {
+        try {
+          JSON.parse(literal);
+          fields[key] = literal;
+          continue;
+        } catch { /* YAML also allows unquoted keys and trailing commas. */ }
+      }
+      if (mapping.error) errors.push(mapping.error);
+      else fields[key] = mapping.fields;
+      i = mapping.last;
+      continue;
+    }
     if (scalar.startsWith('[') || /^["']/.test(scalar)) {
       const list = scalar.startsWith('[');
       try {
@@ -273,19 +338,40 @@ export function readSkill(filePath) {
   };
 }
 
-export function discoverSkills(root = '.') {
+export function discoverSkills(root = '.', onSkippedLink) {
   const files = [];
-  function visit(dir) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  const links = [];
+  function visit(dir, insideSkill = false) {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    const inSkill = insideSkill || entries.some(e => e.name === 'SKILL.md' && e.isFile());
+    for (const entry of entries) {
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (ignored.has(entry.name) || (basename(dir) === 'test' && entry.name === 'fixtures')) continue;
-        visit(path);
-      } else if (entry.isFile() && entry.name === 'SKILL.md') {
-        files.push(path);
-      }
+      if (ignored.has(entry.name) || (basename(dir) === 'test' && entry.name === 'fixtures')) continue;
+      if (entry.isDirectory()) visit(path, inSkill);
+      else if (entry.isSymbolicLink() && !inSkill) links.push(path);
+      else if (entry.isFile() && entry.name === 'SKILL.md') files.push(path);
     }
   }
   visit(resolve(root));
-  return files.sort().map(readSkill);
+  const skills = files.sort().map(readSkill);
+  if (!links.length) return skills;
+
+  // Keep the visible path for name checks. Never recurse into a linked tree.
+  const direct = new Set(files.map(file => realpathSync.native(file)));
+  const linked = new Map();
+  for (const link of links.sort()) {
+    try {
+      if (!statSync(link).isDirectory()) continue;
+      const file = join(link, 'SKILL.md');
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+      const target = realpathSync.native(file);
+      if (direct.has(target)) continue;
+      const previous = linked.get(target);
+      if (!previous || previous.name === basename(link)) linked.set(target, readSkill(file));
+    } catch (error) {
+      if (!error.code) throw error;
+      onSkippedLink?.(link, error.code);
+    }
+  }
+  return skills.concat([...linked.values()]).sort((a, b) => a.filePath < b.filePath ? -1 : 1);
 }

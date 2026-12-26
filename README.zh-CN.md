@@ -5,7 +5,7 @@
 [![node](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/fonecc/skill-trigger/blob/main/LICENSE)
 
-[English](https://github.com/fonecc/skill-trigger/blob/main/README.md) · [使用手册](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.zh-CN.md) · [评测记录](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/README.md) · [v0.3.1 发布说明](https://github.com/fonecc/skill-trigger/blob/main/docs/v0.3.1.md)
+[English](https://github.com/fonecc/skill-trigger/blob/main/README.md) · [使用手册](https://github.com/fonecc/skill-trigger/blob/main/docs/reference.zh-CN.md) · [评测记录](https://github.com/fonecc/skill-trigger/blob/main/benchmarks/README.md) · [v0.3.2 发布说明](https://github.com/fonecc/skill-trigger/blob/main/docs/v0.3.2.md)
 
 检查 `SKILL.md` 文件，估算上下文开销，找出容易互相抢占请求的描述。适用于 Claude Code、Cursor、Codex 与 Antigravity 的 `SKILL.md` 目录。用自己的真实请求做测试，可以看到本地模拟器选中了哪个 Skill，以及用例为什么失败。
 

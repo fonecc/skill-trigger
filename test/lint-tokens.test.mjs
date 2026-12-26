@@ -103,6 +103,18 @@ test('name-format accepts lowercase slugs of 1-64 characters and requires an exa
   assert.match(mismatch.message, /parent directory/);
 });
 
+test('name-format explains local routing exclusion and identifies both sides of a directory mismatch', t => {
+  const root = project(t);
+  const [invalid] = rule(skillAt(root, { dir: 'Bad_Name' }), 'name-format');
+  assert.match(invalid.message, /excluded from local routing/i);
+  assert.match(invalid.message, /lowercase/);
+
+  const [mismatch] = rule(skillAt(root, { dir: han, name: 'review' }), 'name-format');
+  assert.match(mismatch.message, /excluded from local routing/i);
+  assert.match(mismatch.message, /"review"/);
+  assert.ok(mismatch.message.includes(han));
+});
+
 test('description-length uses code points and applies only one severity at each boundary', t => {
   const root = project(t);
   for (const [length, expected] of [[1, 'warn'], [29, 'warn'], [30, 'warn'], [59, 'warn'], [60, null], [1024, null], [1025, 'error']]) {
@@ -134,6 +146,27 @@ test('description-trigger-clarity distinguishes task signals from vague or exclu
     assert.equal(finding.severity, 'warn');
     assert.match(finding.message, /Use when/);
     assert.equal(finding.line, 3);
+  }
+});
+
+test('description-trigger-clarity accepts leading task verbs with an object, including coordinated verbs', t => {
+  const root = project(t);
+  for (const description of [
+    'Create or update a Codex skill with scoped instructions and supporting resources.',
+    'Read, create, edit, redline, and comment on Word (.docx) documents.',
+    'Generate release summaries from the merged commits in a repository.',
+  ]) {
+    assert.deepEqual(lintSkill(skillAt(root, { description })), [], description);
+  }
+  for (const description of [
+    'Create or update.',
+    'Create or update. This is a general utility with a broad set of unrelated features.',
+    'Read, create, and edit.',
+    'A toolbox that can create or update.',
+    'General utilities. Do not use to create Word documents.',
+  ]) {
+    const findings = rule(skillAt(root, { description }), 'description-trigger-clarity');
+    assert.deepEqual(findings.map(f => f.severity), ['warn'], description);
   }
 });
 
